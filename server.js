@@ -10,12 +10,11 @@ import dbConnect from './src/config/db.js'
 dotenv.config()
 const port = process.env.PORT || 3000
 
+// Connect to Database at module level for Serverless environments (Vercel)
+dbConnect().catch(error => {
+    console.error("Database connection failed at startup:", error);
+});
 
 app.listen(port, ()=>{
     console.log(`http://localhost:${port}/`)
-   try {
-    dbConnect();
-} catch (error) {
-    console.error("Database connection failed instantly:", error);
-}
 })
