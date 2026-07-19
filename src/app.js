@@ -19,7 +19,7 @@ app.use(cors({
         if (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
             return callback(null, true);
         }
-        return callback(new Error('Not allowed by CORS'));
+        return callback(null, false);
     },
     credentials: true
 }));
@@ -29,10 +29,18 @@ app.get('/',(req,res)=>{
     res.send('hello')
 })
 
-
-// This code for all routes
 app.use('/api/auth',authRouter)
 app.use('/api/interview',interviewRouter)
 
+// Global error handling middleware
+app.use((err, req, res, next) => {
+    console.error("Unhandled Error:", err);
+    res.status(500).json({
+        success: false,
+        message: "Internal Server Error",
+        error: err.message,
+        stack: err.stack
+    });
+});
 
 export default app;
