@@ -1,4 +1,3 @@
-import * as pdfParse from "pdf-parse";
 import { generateInterviewReport,generateResumePdf } from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
 
@@ -14,9 +13,9 @@ const generateInterviewReportController = async (req, res) => {
       });
     }
 
-    const resume = await new pdfParse.PDFParse(
-      Uint8Array.from(req.file.buffer),
-    ).getText();
+    const { getDocumentProxy, extractText } = await import("unpdf");
+    const pdf = await getDocumentProxy(Uint8Array.from(req.file.buffer));
+    const resume = await extractText(pdf, { mergePages: true });
 
     const { selfDescription, jobDescription } = req.body;
 

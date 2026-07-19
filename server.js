@@ -13,5 +13,9 @@ const port = process.env.PORT || 3000
 
 app.listen(port, ()=>{
     console.log(`http://localhost:${port}/`)
-    dbConnect() 
+   try {
+    dbConnect();
+} catch (error) {
+    console.error("Database connection failed instantly:", error);
+}
 })
