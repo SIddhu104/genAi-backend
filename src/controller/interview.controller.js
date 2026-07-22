@@ -1,4 +1,4 @@
-import { generateInterviewReport,generateResumePdf } from "../services/ai.service.js";
+import { generateInterviewReport,generateResumeHtml } from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
 
 /**
@@ -122,19 +122,17 @@ const generateResumePdfController = async (req, res) => {
       jobDescription,
     } = interviewReport;
 
-    const pdfBuffer = await generateResumePdf({
+    const html = await generateResumeHtml({
       resume,
       selfDescription,
       jobDescription,
     });
 
-    res.set({
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="resume_${interviewReportId}.pdf"`,
-      "Content-Length": pdfBuffer.length,
+    return res.status(200).json({
+      success: true,
+      message: "Resume HTML generated successfully.",
+      html,
     });
-
-    return res.send(pdfBuffer);
   } catch (err) {
     console.error(err);
 

@@ -3,7 +3,6 @@ dotenv.config();
 
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import puppeteer from "puppeteer";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.Google_Gen_API_Key,
@@ -197,38 +196,7 @@ const resumePdfJsonSchema = {
 const resumePdfSchema = z.fromJSONSchema(resumePdfJsonSchema);
 
 
-const generatePdfFromHtml = async (html) => {
-  const browser = await puppeteer.launch({
-    headless: true,
-  });
-
-  try {
-    const page = await browser.newPage();
-
-    await page.setContent(html, {
-      waitUntil: "networkidle0",
-    });
-
-    const pdfBuffer = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      margin: {
-        top: "30px",
-        right: "30px",
-        bottom: "30px",
-        left: "30px",
-      },
-    });
-
-    return pdfBuffer;
-
-  } finally {
-    await browser.close();
-  }
-};
-
-
-export const generateResumePdf = async ({
+export const generateResumeHtml = async ({
   resume,
   selfDescription,
   jobDescription,
@@ -262,10 +230,7 @@ export const generateResumePdf = async ({
 
     const validated = resumePdfSchema.parse(json);
 
-    const pdfBuffer = await generatePdfFromHtml(validated.html);
-
-    return pdfBuffer;
-
+    return validated.html;
 
   } catch (err) {
     console.error(err);
