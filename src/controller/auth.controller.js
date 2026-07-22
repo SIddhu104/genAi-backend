@@ -56,6 +56,7 @@ const registerController=async(req,res)=>{
 
   res.status(201).json({
     message:'User Register Successfully✅.',
+    token,
     user:{
       id:newUser._id,
       username:newUser.username,
@@ -116,6 +117,7 @@ const loginController =async(req,res)=>{
 
   res.status(200).json({
     message:'user loggged in successfully✅.',
+    token,
     user:{
       id:user._id,
       username:user.username,
