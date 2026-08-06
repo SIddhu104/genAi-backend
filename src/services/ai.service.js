@@ -5,7 +5,7 @@ import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 
 const ai = new GoogleGenAI({
-  apiKey: process.env.Google_Gen_API_Key,
+  apiKey: process.env.Google_Gen_API_Key || process.env.GOOGLE_GEN_API_KEY || process.env.GEMINI_API_KEY,
 });
 
 export const interviewReportJsonSchema = {
@@ -154,7 +154,7 @@ Requirements:
 `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: "gemini-3.5-flash",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
@@ -218,7 +218,7 @@ export const generateResumeHtml = async ({
 `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: "gemini-3.5-flash",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
