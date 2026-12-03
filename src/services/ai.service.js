@@ -25,9 +25,9 @@ export const interviewReportJsonSchema = {
         "Overall match score between the candidate and the job description.",
     },
 
-    technicalQuestion: {
+    technicalQuestions: {
       type: "array",
-      description: "Exactly 5 technical interview questions.",
+      description: "Exactly 20 technical interview questions.",
       items: {
         type: "object",
         properties: {
@@ -45,9 +45,9 @@ export const interviewReportJsonSchema = {
       },
     },
 
-    behavioralQuestion: {
+    behavioralQuestions: {
       type: "array",
-      description: "Exactly 3 behavioral interview questions.",
+      description: "Exactly 20 behavioral interview questions.",
       items: {
         type: "object",
         properties: {
@@ -83,9 +83,9 @@ export const interviewReportJsonSchema = {
       },
     },
 
-    preparationPlan: {
+    preparationPlans: {
       type: "array",
-      description: "7-day preparation plan.",
+      description: "Exactly 15-day preparation plan.",
       items: {
         type: "object",
         properties: {
@@ -110,10 +110,10 @@ export const interviewReportJsonSchema = {
   required: [
     "title",
     "matchScore",
-    "technicalQuestion",
-    "behavioralQuestion",
+    "technicalQuestions",
+    "behavioralQuestions",
     "skillGaps",
-    "preparationPlan",
+    "preparationPlans",
   ],
 };
 
@@ -144,17 +144,17 @@ Generate ONLY valid JSON matching the provided schema.
 Requirements:
 - title: Generate a short, meaningful title (3-8 words) based on the job role and interview report.
 - matchScore: Integer between 0 and 100.
-- technicalQuestion: Exactly  10 objects.
-- behavioralQuestion: Exactly  10 objects.
+- technicalQuestions: Exactly 20 objects.
+- behavioralQuestions: Exactly 20 objects.
 - skillGaps: Exactly 5 objects.
-- preparationPlan: Exactly 15 objects.
+- preparationPlans: Exactly 15 objects.
 - Do NOT include markdown.
 - Do NOT include explanation.
 - Return ONLY valid JSON.
 `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
@@ -218,7 +218,7 @@ export const generateResumeHtml = async ({
 `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
       contents: prompt,
       config: {
         responseMimeType: "application/json",

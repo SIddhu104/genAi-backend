@@ -16,10 +16,10 @@ const allowedOrigins = [
 app.use(cors({
     origin: function (origin, callback) {
         if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
+        if (allowedOrigins.includes(origin) || (process.env.ALLOW_VERCEL_PREVIEWS === "true" && origin.endsWith(".vercel.app"))) {
             return callback(null, true);
         }
-        return callback(null, false);
+        return callback(new Error("Origin is not allowed by CORS"));
     },
     credentials: true
 }));
@@ -32,14 +32,13 @@ app.get('/',(req,res)=>{
 app.use('/api/auth',authRouter)
 app.use('/api/interview',interviewRouter)
 
-// Global error handling middleware
+// Global error handling middleware (avoid leaking stack traces or secrets).
 app.use((err, req, res, next) => {
-    console.error("Unhandled Error:", err);
-    res.status(500).json({
+    console.error("Unhandled Error:", err.message);
+    const status = err.message?.includes("Origin is not allowed by CORS") ? 403 : 500;
+    res.status(status).json({
         success: false,
-        message: "Internal Server Error",
-        error: err.message,
-        stack: err.stack
+        message: status === 403 ? "This frontend origin is not allowed." : "Internal Server Error"
     });
 });
 

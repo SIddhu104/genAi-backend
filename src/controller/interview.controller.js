@@ -1,5 +1,7 @@
 import { generateInterviewReport,generateResumeHtml } from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
+import MockInterview from "../models/mockInterview.model.js";
+import { createMockQuestions, evaluateMockAnswers } from "../services/mockInterview.service.js";
 
 /**
  * @description Controller to generate interview report based on user's self description, resume pdf and job description
@@ -7,17 +9,16 @@ import interviewReportModel from "../models/interviewReport.model.js";
 
 const generateInterviewReportController = async (req, res) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({
-        message: "Resume PDF is required.",
-      });
+    const { selfDescription = "", jobDescription = "" } = req.body;
+    let resume = { text: "" };
+    if (req.file) {
+      if (req.file.mimetype !== "application/pdf") return res.status(400).json({ message: "Please upload a PDF resume." });
+      const { getDocumentProxy, extractText } = await import("unpdf");
+      const pdf = await getDocumentProxy(Uint8Array.from(req.file.buffer));
+      resume = await extractText(pdf, { mergePages: true });
     }
-
-    const { getDocumentProxy, extractText } = await import("unpdf");
-    const pdf = await getDocumentProxy(Uint8Array.from(req.file.buffer));
-    const resume = await extractText(pdf, { mergePages: true });
-
-    const { selfDescription, jobDescription } = req.body;
+    if (!String(resume.text || "").trim() && !String(selfDescription).trim()) return res.status(400).json({ message: "Upload a PDF resume or enter a self-description." });
+    if (!String(jobDescription).trim()) return res.status(400).json({ message: "Job description is required." });
 
     const interviewReportByAi = await generateInterviewReport({
       resume: resume.text,
@@ -65,7 +66,7 @@ const getInterviewReportByIdController = async (req, res) => {
   //   user: req.user.id,
   // });
 
- const interviewReport = await interviewReportModel.findById(interviewId);
+ const interviewReport = await interviewReportModel.findOne({ _id: interviewId, user: req.user.id });
    
   if (!interviewReport) {
     return res.status(404).json({
@@ -107,7 +108,7 @@ const generateResumePdfController = async (req, res) => {
     const { interviewReportId } = req.params;
 
     const interviewReport =
-      await interviewReportModel.findById(interviewReportId);
+      await interviewReportModel.findOne({ _id: interviewReportId, user: req.user.id });
 
     if (!interviewReport) {
       return res.status(404).json({

@@ -1,23 +1,12 @@
 import mongoose from "mongoose";
 
-const userSchema =new mongoose.Schema({
-    username :{
-         type:String,
-         unique:[true ,'username already taken'],
-        required:true
-        },
-    email:{
-     type:String,
-     unique:[true,'this email is already existed.'],
-     required:true
-    },
-    password:{
-        type:String,
-        required:true
-    }
-     
-})
+const userSchema = new mongoose.Schema({
+  username: { type: String, required: true, unique: true, trim: true, minlength: 2, maxlength: 40 },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true, match: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/ },
+  password: { type: String, required: true },
+  isEmailVerified: { type: Boolean, default: false },
+  emailVerificationToken: { type: String, select: false },
+  emailVerificationExpires: { type: Date, select: false }
+}, { timestamps: true });
 
-const userModel = mongoose.model('users',userSchema)
-
-export default userModel;
+export default mongoose.model('users', userSchema);
