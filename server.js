@@ -1,20 +1,33 @@
-import dns from 'dns'
-dns.setServers(
-    ['8.8.8.8','8.8.4.4']
-)
-import dotenv  from 'dotenv'
+import 'dotenv/config'
 import app from './src/app.js'
 import dbConnect from './src/config/db.js'
 
-
-dotenv.config()
 const port = process.env.PORT || 5000
+let dbConnection;
 
-// Connect to Database at module level for Serverless environments (Vercel)
-dbConnect().catch(error => {
-    console.error("Database connection failed at startup:", error);
-});
+const connectDatabase = () => {
+    if (!dbConnection) {
+        dbConnection = dbConnect().catch(error => {
+            dbConnection = undefined;
+            throw error;
+        });
+    }
+    return dbConnection;
+};
 
-app.listen(port, ()=>{
-    console.log(`http://localhost:${port}/`)
-})
+const handler = async (req, res) => {
+    await connectDatabase();
+    return app(req, res);
+};
+
+export default handler;
+
+if (process.env.VERCEL !== '1') {
+    connectDatabase().catch(error => {
+        console.error("Database connection failed at startup:", error);
+    });
+
+    app.listen(port, () => {
+        console.log(`http://localhost:${port}/`);
+    });
+}
