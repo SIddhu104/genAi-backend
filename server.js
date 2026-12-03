@@ -1,6 +1,9 @@
+import dns from "node:dns";
 import 'dotenv/config'
 import app from './src/app.js'
 import dbConnect from './src/config/db.js'
+
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
 const port = process.env.PORT || 5000
 let dbConnection;
