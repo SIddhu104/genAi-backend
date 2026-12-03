@@ -164,13 +164,7 @@ Requirements:
 
     const json = JSON.parse(response.text);
 
-    // console.log("========== PARSED JSON ==========");
-    // console.dir(json, { depth: null });
-
     const validated = interviewReportSchema.parse(json);
-
-    console.log("========== VALIDATED ==========");
-    console.dir(validated, { depth: null });
 
     return validated;
   } catch (err) {

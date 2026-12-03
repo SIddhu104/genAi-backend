@@ -23,7 +23,7 @@ const authUser=async(req,res,next)=>{
     })
 
     if (isTokenBlacklist){
-        return res.status(204).json({
+        return res.status(401).json({
             message:"Token is Invalid."
         })
     }

@@ -1,6 +1,7 @@
 import { generateInterviewReport,generateResumeHtml } from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
 import MockInterview from "../models/mockInterview.model.js";
+import userModel from "../models/user.model.js";
 import { createMockQuestions, evaluateMockAnswers } from "../services/mockInterview.service.js";
 import mongoose from "mongoose";
 
@@ -62,12 +63,11 @@ const generateInterviewReportController = async (req, res) => {
 
 const getInterviewReportByIdController = async (req, res) => {
   const { interviewId } = req.params;
-  // const interviewReport = await interviewReportModel.findOne({
-  //   id: interviewId,
-  //   user: req.user.id,
-  // });
+  if (!mongoose.isValidObjectId(interviewId)) {
+    return res.status(400).json({ success: false, message: "Invalid interview report ID." });
+  }
 
- const interviewReport = await interviewReportModel.findOne({ _id: interviewId, user: req.user.id });
+  const interviewReport = await interviewReportModel.findOne({ _id: interviewId, user: req.user.id });
    
   if (!interviewReport) {
     return res.status(404).json({
@@ -91,7 +91,7 @@ const getAllInterviewReportsController = async (req, res) => {
     .find({ user: req.user.id })
     .sort({ createdAt: -1 })
     .select(
-      "-resume -selfDescription -jobDescription -__v -technicalQuestions -behavioralQuestions -skillGaps -preparationPlan",
+      "-resume -selfDescription -jobDescription -__v -technicalQuestions -behavioralQuestions -skillGaps -preparationPlans",
     );
 
     res.status(200).json({  success: true,
@@ -107,6 +107,12 @@ message:"Interview reports fetched successfully",interviewReports})
 const generateResumePdfController = async (req, res) => {
   try {
     const { interviewReportId } = req.params;
+    if (!mongoose.isValidObjectId(interviewReportId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid interview report ID.",
+      });
+    }
 
     const interviewReport =
       await interviewReportModel.findOne({ _id: interviewReportId, user: req.user.id });
@@ -147,7 +153,7 @@ const generateResumePdfController = async (req, res) => {
 };
 
 const createMockInterviewController = async (req, res) => {
-  const { jobRole, difficulty = "medium", resumeText = "", jobDescription = "" } = req.body || {};
+  const { jobRole, difficulty = "medium", jobDescription = "" } = req.body || {};
   const allowedDifficulties = ["easy", "medium", "hard"];
 
   if (typeof jobRole !== "string" || !jobRole.trim()) {
@@ -156,11 +162,20 @@ const createMockInterviewController = async (req, res) => {
   if (!allowedDifficulties.includes(difficulty)) {
     return res.status(400).json({ success: false, message: "Difficulty must be easy, medium, or hard." });
   }
-  if (typeof resumeText !== "string" || typeof jobDescription !== "string") {
-    return res.status(400).json({ success: false, message: "Resume text and job description must be strings." });
+  if (typeof jobDescription !== "string") {
+    return res.status(400).json({ success: false, message: "Job description must be a string." });
   }
 
   try {
+    const user = await userModel.findById(req.user.id).select("+profile.resumeText");
+    const resumeText = user?.profile?.resumeText;
+    if (!resumeText) {
+      return res.status(400).json({
+        success: false,
+        message: "Add a readable PDF resume to your profile before starting a mock interview.",
+      });
+    }
+
     const questions = await createMockQuestions({
       resumeText,
       jobDescription,
@@ -171,7 +186,6 @@ const createMockInterviewController = async (req, res) => {
       user: req.user.id,
       jobRole: jobRole.trim(),
       difficulty,
-      resumeText,
       jobDescription,
       questions,
     });
@@ -239,14 +253,19 @@ const submitMockInterviewController = async (req, res) => {
       return {
         questionId: question.questionId,
         category: question.category,
+        questionType: question.questionType,
         question: question.question,
         answer: answerByQuestionId.get(question.questionId) || "",
-        score: Math.max(0, Math.min(100, Number(item.score) || 0)),
+        score: Number.isFinite(Number(item.score))
+          ? Math.max(0, Math.min(100, Number(item.score)))
+          : 0,
         feedback: String(item.feedback || ""),
         idealAnswer: String(item.idealAnswer || ""),
       };
     });
-    mockInterview.totalScore = evaluation.totalScore;
+    mockInterview.totalScore = Math.round(
+      mockInterview.answers.reduce((sum, answer) => sum + answer.score, 0) / mockInterview.answers.length,
+    );
     mockInterview.strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths.map(String) : [];
     mockInterview.weaknesses = Array.isArray(evaluation.weaknesses) ? evaluation.weaknesses.map(String) : [];
     mockInterview.improvementRoadmap = Array.isArray(evaluation.improvementRoadmap)

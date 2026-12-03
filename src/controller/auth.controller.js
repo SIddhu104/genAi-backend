@@ -36,9 +36,9 @@ const issueAuth = async (user, res) => {
 
 export const registerController = async (req, res) => {
   try {
-    const username = String(req.body.username || "").trim();
-    const email = normalizeEmail(req.body.email);
-    const password = String(req.body.password || "");
+    const username = String(req.body?.username || "").trim();
+    const email = normalizeEmail(req.body?.email);
+    const password = String(req.body?.password || "");
     if (!username || !email || !password) return res.status(400).json({ message: "Please provide username, email, and password." });
     if (!validEmail(email)) return res.status(400).json({ message: "Please enter a valid email address." });
     if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters long." });
@@ -67,7 +67,7 @@ export const registerController = async (req, res) => {
 
 export const verifyEmailController = async (req, res) => {
   try {
-    const rawToken = String(req.body.token || req.query.token || "");
+    const rawToken = String(req.body?.token || req.query.token || "");
     if (!rawToken) return res.status(400).json({ message: "Verification token is missing." });
     const hashed = crypto.createHash("sha256").update(rawToken).digest("hex");
     const user = await userModel.findOne({ emailVerificationToken: hashed, emailVerificationExpires: { $gt: new Date() } }).select("+emailVerificationToken +emailVerificationExpires");
@@ -83,10 +83,84 @@ export const verifyEmailController = async (req, res) => {
   }
 };
 
+export const getProfileController = async (req, res) => {
+  try {
+    const user = await userModel.findById(req.user.id)
+      .select("+profile.resumeText profile.resumeFileName profile.resumeUpdatedAt");
+    if (!user) return res.status(404).json({ message: "User not found." });
+
+    return res.status(200).json({
+      success: true,
+      profile: {
+        hasResume: Boolean(user.profile?.resumeText),
+        resumeFileName: user.profile?.resumeFileName || "",
+        resumeUpdatedAt: user.profile?.resumeUpdatedAt || null,
+      },
+    });
+  } catch (error) {
+    console.error("Profile fetch failed:", error);
+    return res.status(500).json({ message: "Could not load your profile." });
+  }
+};
+
+export const updateProfileResumeController = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: "Choose a PDF resume to upload." });
+    }
+    if (req.file.mimetype !== "application/pdf") {
+      return res.status(400).json({ message: "Please upload a PDF resume." });
+    }
+
+    let extracted;
+    try {
+      const { getDocumentProxy, extractText } = await import("unpdf");
+      const pdf = await getDocumentProxy(Uint8Array.from(req.file.buffer));
+      extracted = await extractText(pdf, { mergePages: true });
+    } catch (error) {
+      console.warn("Resume PDF could not be parsed:", error.message);
+      return res.status(400).json({ message: "This PDF could not be read. Upload a valid text-based PDF resume." });
+    }
+    const resumeText = String(extracted.text || "").trim();
+    if (!resumeText) {
+      return res.status(400).json({ message: "No readable text was found in that PDF. Upload a text-based resume." });
+    }
+
+    const resumeFileName = String(req.file.originalname || "resume.pdf")
+      .replace(/[\\/\0]/g, "_")
+      .slice(0, 120);
+    const user = await userModel.findByIdAndUpdate(
+      req.user.id,
+      {
+        $set: {
+          "profile.resumeText": resumeText,
+          "profile.resumeFileName": resumeFileName,
+          "profile.resumeUpdatedAt": new Date(),
+        },
+      },
+      { new: true, runValidators: true },
+    ).select("profile.resumeFileName profile.resumeUpdatedAt");
+
+    if (!user) return res.status(404).json({ message: "User not found." });
+    return res.status(200).json({
+      success: true,
+      message: "Resume profile saved.",
+      profile: {
+        hasResume: true,
+        resumeFileName: user.profile.resumeFileName,
+        resumeUpdatedAt: user.profile.resumeUpdatedAt,
+      },
+    });
+  } catch (error) {
+    console.error("Profile resume upload failed:", error);
+    return res.status(500).json({ message: "Could not save your resume profile." });
+  }
+};
+
 export const loginController = async (req, res) => {
   try {
-    const email = normalizeEmail(req.body.email);
-    const password = String(req.body.password || "");
+    const email = normalizeEmail(req.body?.email);
+    const password = String(req.body?.password || "");
     if (!validEmail(email) || !password) return res.status(400).json({ message: "Enter a valid email and password." });
     const user = await userModel.findOne({ email });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: "Invalid email or password." });
