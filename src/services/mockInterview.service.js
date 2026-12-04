@@ -1,6 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+import { ai } from "./ai.service.js";
 const MODEL = "gemini-2.5-flash";
 
 const parseJson = (text) => {
@@ -35,7 +33,7 @@ ${jobDescription || "Not provided"}`;
   const response = await ai.models.generateContent({
     model: MODEL,
     contents: prompt,
-    config: { responseMimeType: "application/json" },
+    config: { responseMimeType: "application/json", maxOutputTokens: 12000 },
   });
   const parsed = parseJson(response.text);
   if (!Array.isArray(parsed.questions)) {
@@ -105,7 +103,7 @@ ${JSON.stringify(questions.map((question) => ({
   const response = await ai.models.generateContent({
     model: MODEL,
     contents: prompt,
-    config: { responseMimeType: "application/json" },
+    config: { responseMimeType: "application/json", maxOutputTokens: 12000 },
   });
   const parsed = parseJson(response.text);
   if (!Array.isArray(parsed.evaluations) || parsed.evaluations.length !== questions.length) {

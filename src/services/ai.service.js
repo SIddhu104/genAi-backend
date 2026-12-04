@@ -4,7 +4,7 @@ dotenv.config();
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 
-const ai = new GoogleGenAI({
+export const ai = new GoogleGenAI({
   apiKey: process.env.Google_Gen_API_Key || process.env.GOOGLE_GEN_API_KEY || process.env.GEMINI_API_KEY,
 });
 

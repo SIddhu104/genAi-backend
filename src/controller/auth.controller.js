@@ -9,23 +9,70 @@ const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
 const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 const createTransport = () => {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    throw new Error("Email service is not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM.");
+    const error = new Error("Email service is not configured.");
+    error.code = "EMAIL_CONFIG_MISSING";
+    throw error;
   }
+  const port = Number(process.env.SMTP_PORT || 587);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    const error = new Error("SMTP_PORT must be a valid port number.");
+    error.code = "EMAIL_CONFIG_INVALID";
+    throw error;
+  }
+  const secureSetting = String(process.env.SMTP_SECURE || "").trim().toLowerCase();
+  if (secureSetting && !["true", "false"].includes(secureSetting)) {
+    const error = new Error("SMTP_SECURE must be true or false.");
+    error.code = "EMAIL_CONFIG_INVALID";
+    throw error;
+  }
+  const secure = secureSetting ? secureSetting === "true" : port === 465;
   return nodemailer.createTransport({
-    host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587),
-    secure: String(process.env.SMTP_SECURE || "false") === "true",
+    host: process.env.SMTP_HOST, port, secure,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
   });
 };
+const verificationMailFailureMessage = (error) => {
+  const code = error?.code;
+  const responseCode = Number(error?.responseCode);
+  if (code === "EMAIL_CONFIG_MISSING" || code === "EMAIL_CONFIG_INVALID") {
+    return "Verification email is not configured correctly on the backend. Check SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, and SMTP_PASS in the deployment settings.";
+  }
+  if (code === "EAUTH" || responseCode === 535 || responseCode === 534) {
+    const isGoogleSmtp = /gmail|google/i.test(process.env.SMTP_HOST || "");
+    return isGoogleSmtp
+      ? "Google rejected the SMTP login. Verify the deployment SMTP_USER and use a Google App Password for SMTP_PASS."
+      : "The email provider rejected the SMTP login. Verify SMTP_USER and SMTP_PASS in the deployment settings.";
+  }
+  if (["EDNS", "ENOTFOUND", "ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ESOCKET"].includes(code)) {
+    return "The backend could not connect to the email provider. Verify SMTP_HOST, the SMTP port/security pair, and that the provider permits SMTP connections.";
+  }
+  if ([550, 553].includes(responseCode)) {
+    return "The email provider rejected the sender or recipient. Verify SMTP_FROM is an approved sender address and the recipient address is valid.";
+  }
+  return "The verification email could not be sent. Check the email provider and backend deployment logs, then try again.";
+};
 const sendVerificationEmail = async (user, rawToken) => {
-  const frontend = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+  const configuredFrontend = process.env.FRONTEND_URL || process.env.CLIENT_URL;
+  const frontend = (configuredFrontend || "https://gen-ai-two-steel.vercel.app").replace(/\/$/, "");
   const link = `${frontend}/verify-email?token=${encodeURIComponent(rawToken)}`;
-  await createTransport().sendMail({
+  const info = await createTransport().sendMail({
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: user.email,
     subject: "Verify your email address",
     text: `Hi ${user.username}, please verify your email by opening this link: ${link}. This link expires in 24 hours.`,
     html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto"><h2>Verify your email</h2><p>Hi ${user.username.replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}, thanks for registering.</p><p>Please verify your email address to activate your account.</p><a href="${link}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">Verify Email</a><p>This link expires in 24 hours.</p></div>`
+  });
+  const accepted = info.accepted?.some(
+    recipient => String(recipient).toLowerCase() === user.email.toLowerCase(),
+  );
+  if (!accepted) {
+    const error = new Error("SMTP provider did not accept the verification recipient.");
+    error.code = "EENVELOPE";
+    throw error;
+  }
+  console.info("Verification email accepted by SMTP provider.", {
+    acceptedCount: info.accepted?.length || 0,
+    rejectedCount: info.rejected?.length || 0,
   });
 };
 const issueAuth = async (user, res) => {
@@ -55,10 +102,13 @@ export const registerController = async (req, res) => {
       await sendVerificationEmail(user, rawToken);
     } catch (mailError) {
       await userModel.deleteOne({ _id: user._id });
-      console.error("Verification email failed:", mailError.message);
-      return res.status(503).json({ message: "We could not send the verification email. Please try again later or contact support." });
+      console.error("Verification email failed:", {
+        code: mailError.code,
+        responseCode: mailError.responseCode,
+      });
+      return res.status(503).json({ message: verificationMailFailureMessage(mailError) });
     }
-    return res.status(201).json({ success: true, message: "Registration successful. Check your inbox and verify your email before logging in." });
+    return res.status(201).json({ success: true, message: "Registration successful. Check your inbox or spam folder for the verification email." });
   } catch (error) {
     console.error("Registration error:", error);
     return res.status(500).json({ message: "Registration failed. Please try again." });

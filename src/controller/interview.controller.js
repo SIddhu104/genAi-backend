@@ -176,12 +176,22 @@ const createMockInterviewController = async (req, res) => {
       });
     }
 
-    const questions = await createMockQuestions({
-      resumeText,
-      jobDescription,
-      jobRole: jobRole.trim(),
-      difficulty,
-    });
+    let questions;
+    try {
+      questions = await createMockQuestions({
+        resumeText,
+        jobDescription,
+        jobRole: jobRole.trim(),
+        difficulty,
+      });
+    } catch (error) {
+      console.error("Mock question generation failed:", error?.name, error?.message);
+      return res.status(502).json({
+        success: false,
+        message: "AI could not generate the required 50 questions. Check the Gemini API key and quota in your backend deployment, then retry.",
+      });
+    }
+
     const mockInterview = await MockInterview.create({
       user: req.user.id,
       jobRole: jobRole.trim(),
