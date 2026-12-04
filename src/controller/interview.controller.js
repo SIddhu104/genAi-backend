@@ -3,6 +3,7 @@ import interviewReportModel from "../models/interviewReport.model.js";
 import MockInterview from "../models/mockInterview.model.js";
 import userModel from "../models/user.model.js";
 import { createMockQuestions, evaluateMockAnswers } from "../services/mockInterview.service.js";
+import { runWithCredits } from "../services/credits.service.js";
 import mongoose from "mongoose";
 
 /**
@@ -22,37 +23,45 @@ const generateInterviewReportController = async (req, res) => {
     if (!String(resume.text || "").trim() && !String(selfDescription).trim()) return res.status(400).json({ message: "Upload a PDF resume or enter a self-description." });
     if (!String(jobDescription).trim()) return res.status(400).json({ message: "Job description is required." });
 
-    const interviewReportByAi = await generateInterviewReport({
-      resume: resume.text,
-      selfDescription,
-      jobDescription,
-    });
-
-    const interviewReport = await interviewReportModel.create({
-      user: req.user.id,
-      resume: resume.text,
-      selfDescription,
-      jobDescription,
-
-      ...interviewReportByAi,
-      //   matchScore: interviewReportByAi.matchScore,
-      //   technicalQuestion: interviewReportByAi.technicalQuestion,
-      //   behavioralQuestion: interviewReportByAi.behavioralQuestion,
-      //   skillGaps: interviewReportByAi.skillGaps,
-      //   preparationPlan: interviewReportByAi.preparationPlan,
+    const { result: interviewReport, creditsUsed, balanceAfterSpend } = await runWithCredits({
+      userId: req.user.id,
+      key: "interview_report",
+    }, async () => {
+      const interviewReportByAi = await generateInterviewReport({
+        resume: resume.text,
+        selfDescription,
+        jobDescription,
+      });
+      return interviewReportModel.create({
+        user: req.user.id,
+        resume: resume.text,
+        selfDescription,
+        jobDescription,
+        ...interviewReportByAi,
+      });
     });
 
     return res.status(201).json({
       success: true,
       message: "Interview report generated successfully.",
       interviewReport,
+      creditsUsed,
+      creditsRemaining: balanceAfterSpend,
     });
   } catch (error) {
     console.error(error);
+    if (error.code === "INSUFFICIENT_CREDITS") {
+      return res.status(402).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_DISABLED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_NOT_INCLUDED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
     return res.status(500).json({
       success: false,
       message: "Failed to generate interview report.",
-      error: error.message,
     });
   }
 };
@@ -130,24 +139,32 @@ const generateResumePdfController = async (req, res) => {
       jobDescription,
     } = interviewReport;
 
-    const html = await generateResumeHtml({
-      resume,
-      selfDescription,
-      jobDescription,
-    });
+    const { result: html, creditsUsed, balanceAfterSpend } = await runWithCredits({
+      userId: req.user.id,
+      key: "resume_creation",
+    }, () => generateResumeHtml({ resume, selfDescription, jobDescription }));
 
     return res.status(200).json({
       success: true,
       message: "Resume HTML generated successfully.",
       html,
+      creditsUsed,
+      creditsRemaining: balanceAfterSpend,
     });
   } catch (err) {
     console.error(err);
-
+    if (err.code === "INSUFFICIENT_CREDITS") {
+      return res.status(402).json({ success: false, message: err.message });
+    }
+    if (err.code === "FEATURE_DISABLED") {
+      return res.status(403).json({ success: false, message: err.message });
+    }
+    if (err.code === "FEATURE_NOT_INCLUDED") {
+      return res.status(403).json({ success: false, message: err.message });
+    }
     return res.status(500).json({
       success: false,
       message: "Failed to generate resume PDF.",
-      error: err.message,
     });
   }
 };
@@ -176,33 +193,46 @@ const createMockInterviewController = async (req, res) => {
       });
     }
 
-    let questions;
-    try {
-      questions = await createMockQuestions({
-        resumeText,
-        jobDescription,
+    const { result: mockInterview, creditsUsed, balanceAfterSpend } = await runWithCredits({
+      userId: req.user.id,
+      key: "mock_interview",
+    }, async () => {
+      let questions;
+      try {
+        questions = await createMockQuestions({
+          resumeText,
+          jobDescription,
+          jobRole: jobRole.trim(),
+          difficulty,
+        });
+      } catch (error) {
+        error.code = "AI_GENERATION_FAILED";
+        throw error;
+      }
+      return MockInterview.create({
+        user: req.user.id,
         jobRole: jobRole.trim(),
         difficulty,
+        jobDescription,
+        questions,
       });
-    } catch (error) {
-      console.error("Mock question generation failed:", error?.name, error?.message);
-      return res.status(502).json({
-        success: false,
-        message: "AI could not generate the required 50 questions. Check the Gemini API key and quota in your backend deployment, then retry.",
-      });
-    }
-
-    const mockInterview = await MockInterview.create({
-      user: req.user.id,
-      jobRole: jobRole.trim(),
-      difficulty,
-      jobDescription,
-      questions,
     });
 
-    return res.status(201).json({ success: true, mockInterview });
+    return res.status(201).json({ success: true, mockInterview, creditsUsed, creditsRemaining: balanceAfterSpend });
   } catch (error) {
     console.error("Mock interview creation failed:", error);
+    if (error.code === "INSUFFICIENT_CREDITS") {
+      return res.status(402).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_DISABLED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_NOT_INCLUDED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    if (error.code === "AI_GENERATION_FAILED") {
+      return res.status(502).json({ success: false, message: "AI could not generate the required 50 questions. Please retry." });
+    }
     return res.status(500).json({ success: false, message: "Failed to generate mock interview." });
   }
 };
@@ -243,54 +273,77 @@ const submitMockInterviewController = async (req, res) => {
       questionId: question.questionId,
       answer: answerByQuestionId.get(question.questionId) || "",
     }));
-    const evaluation = await evaluateMockAnswers({
-      jobRole: mockInterview.jobRole,
-      difficulty: mockInterview.difficulty,
-      questions: mockInterview.questions,
-      answers: submittedAnswers,
+    const { result: completedInterview, creditsUsed, balanceAfterSpend } = await runWithCredits({
+      userId: req.user.id,
+      key: "mock_evaluation",
+    }, async () => {
+      const evaluation = await evaluateMockAnswers({
+        jobRole: mockInterview.jobRole,
+        difficulty: mockInterview.difficulty,
+        questions: mockInterview.questions,
+        answers: submittedAnswers,
+      });
+      const evaluationByQuestionId = new Map(
+        evaluation.evaluations.map(item => [String(item.questionId), item])
+      );
+      if (mockInterview.questions.some(question => !evaluationByQuestionId.has(question.questionId))) {
+        const error = new Error("The interview evaluation was incomplete.");
+        error.code = "AI_EVALUATION_INCOMPLETE";
+        throw error;
+      }
+
+      mockInterview.answers = mockInterview.questions.map(question => {
+        const item = evaluationByQuestionId.get(question.questionId);
+        return {
+          questionId: question.questionId,
+          category: question.category,
+          questionType: question.questionType,
+          question: question.question,
+          answer: answerByQuestionId.get(question.questionId) || "",
+          score: Number.isFinite(Number(item.score))
+            ? Math.max(0, Math.min(100, Number(item.score)))
+            : 0,
+          feedback: String(item.feedback || ""),
+          idealAnswer: String(item.idealAnswer || ""),
+        };
+      });
+      mockInterview.totalScore = Math.round(
+        mockInterview.answers.reduce((sum, answer) => sum + answer.score, 0) / mockInterview.answers.length,
+      );
+      mockInterview.strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths.map(String) : [];
+      mockInterview.weaknesses = Array.isArray(evaluation.weaknesses) ? evaluation.weaknesses.map(String) : [];
+      mockInterview.improvementRoadmap = Array.isArray(evaluation.improvementRoadmap)
+        ? evaluation.improvementRoadmap.map((day, index) => ({
+            day: Number(day.day) || index + 1,
+            focus: String(day.focus || ""),
+            tasks: Array.isArray(day.tasks) ? day.tasks.map(String) : [],
+          }))
+        : [];
+      mockInterview.status = "completed";
+      await mockInterview.save();
+      return mockInterview;
     });
-    const evaluationByQuestionId = new Map(
-      evaluation.evaluations.map(item => [String(item.questionId), item])
-    );
 
-    if (mockInterview.questions.some(question => !evaluationByQuestionId.has(question.questionId))) {
-      console.error("Mock interview evaluation omitted one or more questions.");
-      return res.status(502).json({ success: false, message: "The interview evaluation was incomplete. Please try again." });
-    }
-
-    mockInterview.answers = mockInterview.questions.map(question => {
-      const item = evaluationByQuestionId.get(question.questionId);
-      return {
-        questionId: question.questionId,
-        category: question.category,
-        questionType: question.questionType,
-        question: question.question,
-        answer: answerByQuestionId.get(question.questionId) || "",
-        score: Number.isFinite(Number(item.score))
-          ? Math.max(0, Math.min(100, Number(item.score)))
-          : 0,
-        feedback: String(item.feedback || ""),
-        idealAnswer: String(item.idealAnswer || ""),
-      };
+    return res.status(200).json({
+      success: true,
+      mockInterview: completedInterview,
+      creditsUsed,
+      creditsRemaining: balanceAfterSpend,
     });
-    mockInterview.totalScore = Math.round(
-      mockInterview.answers.reduce((sum, answer) => sum + answer.score, 0) / mockInterview.answers.length,
-    );
-    mockInterview.strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths.map(String) : [];
-    mockInterview.weaknesses = Array.isArray(evaluation.weaknesses) ? evaluation.weaknesses.map(String) : [];
-    mockInterview.improvementRoadmap = Array.isArray(evaluation.improvementRoadmap)
-      ? evaluation.improvementRoadmap.map((day, index) => ({
-          day: Number(day.day) || index + 1,
-          focus: String(day.focus || ""),
-          tasks: Array.isArray(day.tasks) ? day.tasks.map(String) : [],
-        }))
-      : [];
-    mockInterview.status = "completed";
-    await mockInterview.save();
-
-    return res.status(200).json({ success: true, mockInterview });
   } catch (error) {
     console.error("Mock interview submission failed:", error);
+    if (error.code === "INSUFFICIENT_CREDITS") {
+      return res.status(402).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_DISABLED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_NOT_INCLUDED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    if (error.code === "AI_EVALUATION_INCOMPLETE") {
+      return res.status(502).json({ success: false, message: "The interview evaluation was incomplete. Please retry." });
+    }
     return res.status(500).json({ success: false, message: "Failed to evaluate mock interview." });
   }
 };

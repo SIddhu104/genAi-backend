@@ -7,6 +7,15 @@ import nodemailer from "nodemailer";
 
 const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
 const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+export const getOwnerEmail = () => normalizeEmail(process.env.SMTP_USER);
+const isOwnerAccount = (email) => {
+  const ownerEmail = getOwnerEmail();
+  return Boolean(ownerEmail) && ownerEmail === normalizeEmail(email);
+};
+const maskEmail = (email) => {
+  const [localPart, domain] = email.split("@");
+  return `${localPart.slice(0, 1)}${"*".repeat(Math.max(2, localPart.length - 1))}@${domain}`;
+};
 const createTransport = () => {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
     const error = new Error("Email service is not configured.");
@@ -51,34 +60,51 @@ const verificationMailFailureMessage = (error) => {
   }
   return "The verification email could not be sent. Check the email provider and backend deployment logs, then try again.";
 };
-const sendVerificationEmail = async (user, rawToken) => {
+export const sendVerificationEmail = async (user, rawToken) => {
   const configuredFrontend = process.env.FRONTEND_URL || process.env.CLIENT_URL;
   const frontend = (configuredFrontend || "https://gen-ai-two-steel.vercel.app").replace(/\/$/, "");
   const link = `${frontend}/verify-email?token=${encodeURIComponent(rawToken)}`;
-  const info = await createTransport().sendMail({
+  const info = await sendApplicationEmail({
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: user.email,
     subject: "Verify your email address",
     text: `Hi ${user.username}, please verify your email by opening this link: ${link}. This link expires in 24 hours.`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto"><h2>Verify your email</h2><p>Hi ${user.username.replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}, thanks for registering.</p><p>Please verify your email address to activate your account.</p><a href="${link}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">Verify Email</a><p>This link expires in 24 hours.</p></div>`
+    html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto"><h2>Verify your email</h2><p>Hi ${user.username.replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}, thanks for registering.</p><p>Please verify your email address to activate your account.</p><a href="${link}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">Verify Email</a><p>This link expires in 24 hours.</p></div>`,
+    acceptedRecipient: user.email,
   });
-  const accepted = info.accepted?.some(
-    recipient => String(recipient).toLowerCase() === user.email.toLowerCase(),
-  );
-  if (!accepted) {
-    const error = new Error("SMTP provider did not accept the verification recipient.");
-    error.code = "EENVELOPE";
-    throw error;
-  }
   console.info("Verification email accepted by SMTP provider.", {
     acceptedCount: info.accepted?.length || 0,
     rejectedCount: info.rejected?.length || 0,
   });
 };
+export const sendApplicationEmail = async ({ acceptedRecipient, ...message }) => {
+  const info = await createTransport().sendMail(message);
+  if (acceptedRecipient && !info.accepted?.some(
+    recipient => String(recipient).toLowerCase() === acceptedRecipient.toLowerCase(),
+  )) {
+    const error = new Error("SMTP provider did not accept the recipient.");
+    error.code = "EENVELOPE";
+    throw error;
+  }
+  return info;
+};
 const issueAuth = async (user, res) => {
-  const token = jwt.sign({ id: user._id, username: user.username }, process.env.JWT_SECRET_KEY, { expiresIn: "1d" });
+  const token = jwt.sign({
+    id: user._id,
+    username: user.username,
+    tokenVersion: user.tokenVersion || 0,
+  }, process.env.JWT_SECRET_KEY, { expiresIn: "1d" });
   res.cookie("token", token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: process.env.NODE_ENV === "production" ? "none" : "lax", maxAge: 86400000 });
-  return { token, user: { id: user._id, username: user.username, email: user.email } };
+  return {
+    token,
+    user: {
+      id: user._id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      credits: user.credits,
+    },
+  };
 };
 
 export const registerController = async (req, res) => {
@@ -95,23 +121,146 @@ export const registerController = async (req, res) => {
     const rawToken = crypto.randomBytes(32).toString("hex");
     const user = await userModel.create({
       username, email, password: await bcrypt.hash(password, 12), isEmailVerified: false,
+      role: isOwnerAccount(email) ? "admin" : "user",
       emailVerificationToken: crypto.createHash("sha256").update(rawToken).digest("hex"),
-      emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000)
+      emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      emailVerificationLastSentAt: new Date(),
     });
     try {
       await sendVerificationEmail(user, rawToken);
     } catch (mailError) {
-      await userModel.deleteOne({ _id: user._id });
       console.error("Verification email failed:", {
         code: mailError.code,
         responseCode: mailError.responseCode,
       });
-      return res.status(503).json({ message: verificationMailFailureMessage(mailError) });
+      return res.status(503).json({
+        message: `${verificationMailFailureMessage(mailError)} You can retry from the login page.`,
+      });
     }
-    return res.status(201).json({ success: true, message: "Registration successful. Check your inbox or spam folder for the verification email." });
+    return res.status(201).json({
+      success: true,
+      message: `Registration successful. Verification email sent to ${maskEmail(email)}. Check your inbox and spam folder.`,
+    });
   } catch (error) {
     console.error("Registration error:", error);
     return res.status(500).json({ message: "Registration failed. Please try again." });
+  }
+};
+
+export const resendVerificationEmailController = async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!validEmail(email)) {
+    return res.status(400).json({ message: "Enter a valid email address." });
+  }
+
+  const genericMessage = "If an unverified account exists for that address, a verification email will be sent. Check your inbox and spam folder.";
+  try {
+    const user = await userModel.findOne({ email })
+      .select("+emailVerificationToken +emailVerificationExpires +emailVerificationLastSentAt");
+    if (!user || user.isEmailVerified) {
+      return res.status(200).json({ success: true, message: genericMessage });
+    }
+
+    const cooldownMs = 60 * 1000;
+    const lastSentAt = user.emailVerificationLastSentAt?.getTime() || 0;
+    if (Date.now() - lastSentAt < cooldownMs) {
+      return res.status(200).json({ success: true, message: genericMessage });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    user.emailVerificationToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+    user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    user.emailVerificationLastSentAt = new Date();
+    await user.save();
+
+    try {
+      await sendVerificationEmail(user, rawToken);
+    } catch (mailError) {
+      console.error("Verification email resend failed:", {
+        code: mailError.code,
+        responseCode: mailError.responseCode,
+      });
+    }
+    return res.status(200).json({ success: true, message: genericMessage });
+  } catch (error) {
+    console.error("Verification email resend failed:", {
+      code: error.code,
+      responseCode: error.responseCode,
+    });
+    return res.status(500).json({ success: false, message: "Could not process the verification email request." });
+  }
+};
+
+export const requestPasswordResetController = async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!validEmail(email)) return res.status(400).json({ message: "Enter a valid email address." });
+
+  const genericMessage = "If an account exists for that address, a password reset link will be sent.";
+  try {
+    const user = await userModel.findOne({ email, isActive: true })
+      .select("+passwordResetRequestedAt");
+    if (!user) return res.status(200).json({ success: true, message: genericMessage });
+
+    const cooldownMs = 60 * 1000;
+    if (Date.now() - (user.passwordResetRequestedAt?.getTime() || 0) < cooldownMs) {
+      return res.status(200).json({ success: true, message: genericMessage });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+    user.passwordResetToken = hashedToken;
+    user.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000);
+    user.passwordResetRequestedAt = new Date();
+    await user.save();
+
+    const frontend = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "https://gen-ai-two-steel.vercel.app").replace(/\/$/, "");
+    const link = `${frontend}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    try {
+      await sendApplicationEmail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: user.email,
+        subject: "Reset your password",
+        text: `Use this link to reset your password. It expires in one hour: ${link}`,
+        html: `<p>A password reset was requested for your account.</p><p><a href="${link}">Reset password</a></p><p>This link expires in one hour. If you did not request it, ignore this email.</p>`,
+        acceptedRecipient: user.email,
+      });
+    } catch (mailError) {
+      console.error("Password reset email failed:", { code: mailError.code, responseCode: mailError.responseCode });
+    }
+    return res.status(200).json({ success: true, message: genericMessage });
+  } catch (error) {
+    console.error("Password reset request failed:", error.message);
+    return res.status(500).json({ success: false, message: "Could not process the password reset request." });
+  }
+};
+
+export const resetPasswordController = async (req, res) => {
+  const token = String(req.body?.token || "");
+  const password = String(req.body?.password || "");
+  if (!token || token.length > 200) return res.status(400).json({ message: "A valid reset token is required." });
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ message: "Password must be between 8 and 128 characters." });
+  }
+
+  try {
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
+    const user = await userModel.findOne({
+      passwordResetToken: hashedToken,
+      passwordResetExpires: { $gt: new Date() },
+      isActive: true,
+    }).select("+passwordResetToken +passwordResetExpires");
+    if (!user) return res.status(400).json({ message: "This password reset link is invalid or expired. Request a new one." });
+
+    user.password = await bcrypt.hash(password, 12);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.passwordResetToken = undefined;
+    user.passwordResetExpires = undefined;
+    user.passwordResetRequestedAt = undefined;
+    await user.save();
+    return res.status(200).json({ success: true, message: "Password updated. You can now sign in." });
+  } catch (error) {
+    console.error("Password reset failed:", error.message);
+    return res.status(500).json({ success: false, message: "Could not reset your password." });
   }
 };
 
@@ -125,6 +274,7 @@ export const verifyEmailController = async (req, res) => {
     user.isEmailVerified = true;
     user.emailVerificationToken = undefined;
     user.emailVerificationExpires = undefined;
+    user.emailVerificationLastSentAt = undefined;
     await user.save();
     return res.status(200).json({ success: true, message: "Email verified successfully. You can now log in." });
   } catch (error) {
@@ -214,6 +364,11 @@ export const loginController = async (req, res) => {
     if (!validEmail(email) || !password) return res.status(400).json({ message: "Enter a valid email and password." });
     const user = await userModel.findOne({ email });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: "Invalid email or password." });
+    if (!user.isActive) return res.status(403).json({ message: "This account is currently disabled. Contact support for assistance." });
+    if (isOwnerAccount(email) && user.role !== "admin") {
+      user.role = "admin";
+      await user.save();
+    }
     // Existing accounts created before verification was introduced are grandfathered in.
     // New registrations explicitly store isEmailVerified=false and must verify first.
     const legacyUser = await userModel.collection.findOne({ _id: user._id }, { projection: { isEmailVerified: 1 } });
@@ -245,5 +400,5 @@ export const logoutController = async (req, res) => {
 export const getMeController = async (req, res) => {
   const user = await userModel.findById(req.user.id);
   if (!user) return res.status(404).json({ message: "User not found." });
-  return res.status(200).json({ success: true, user: { id: user._id, username: user.username, email: user.email, isEmailVerified: user.isEmailVerified } });
+  return res.status(200).json({ success: true, user: { id: user._id, username: user.username, email: user.email, isEmailVerified: user.isEmailVerified, role: user.role, credits: user.credits } });
 };

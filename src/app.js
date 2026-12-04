@@ -3,9 +3,12 @@ import authRouter from "./routes/auth.routes.js";
 import cookieParser from "cookie-parser";
 import cors from 'cors'
 import interviewRouter from "./routes/interview.routes.js";
+import { platformRouter, adminRouter } from "./routes/platform.routes.js";
+import { stripeWebhook } from "./controller/billing.controller.js";
 
 const app =express()
 
+app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), stripeWebhook)
 app.use(express.json())
 app.use(cookieParser())
 const allowedOrigins = [
@@ -31,6 +34,8 @@ app.get('/',(req,res)=>{
 
 app.use('/api/auth',authRouter)
 app.use('/api/interview',interviewRouter)
+app.use('/api/platform',platformRouter)
+app.use('/api/admin',adminRouter)
 
 // Global error handling middleware (avoid leaking stack traces or secrets).
 app.use((err, req, res, next) => {

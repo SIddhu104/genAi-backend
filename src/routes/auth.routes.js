@@ -5,6 +5,9 @@ import {
   loginController,
   logoutController,
   registerController,
+  resendVerificationEmailController,
+  requestPasswordResetController,
+  resetPasswordController,
   updateProfileResumeController,
   verifyEmailController,
 } from "../controller/auth.controller.js";
@@ -12,6 +15,9 @@ import authUser from "../middlewares/auth.middleware.js";
 import { upload } from "../middlewares/file.middlerware.js";
 const authRouter = Router();
 authRouter.post('/register', registerController);
+authRouter.post('/resend-verification', resendVerificationEmailController);
+authRouter.post('/password/forgot', requestPasswordResetController);
+authRouter.post('/password/reset', resetPasswordController);
 authRouter.post('/verify-email', verifyEmailController);
 authRouter.get('/verify-email', verifyEmailController);
 authRouter.post('/login', loginController);
