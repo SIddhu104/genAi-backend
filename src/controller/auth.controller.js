@@ -3,6 +3,8 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import tokenBlacklistModel from "../models/blacklist.model.js";
+import InterviewReport from "../models/interviewReport.model.js";
+import MockInterview from "../models/mockInterview.model.js";
 import nodemailer from "nodemailer";
 
 const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
@@ -401,4 +403,31 @@ export const getMeController = async (req, res) => {
   const user = await userModel.findById(req.user.id);
   if (!user) return res.status(404).json({ message: "User not found." });
   return res.status(200).json({ success: true, user: { id: user._id, username: user.username, email: user.email, isEmailVerified: user.isEmailVerified, role: user.role, credits: user.credits } });
+};
+
+
+export const deleteAccountController = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const token = req.cookies?.token || (req.headers.authorization?.startsWith("Bearer ")
+      ? req.headers.authorization.slice(7)
+      : null);
+
+    // Payment documents are intentionally retained for accounting and compliance.
+    // Delete the user's resume/profile and personal interview content.
+    await Promise.all([
+      InterviewReport.deleteMany({ user: userId }),
+      MockInterview.deleteMany({ user: userId }),
+    ]);
+    if (token) await tokenBlacklistModel.create({ token });
+    await userModel.deleteOne({ _id: userId });
+    res.clearCookie("token");
+    return res.status(200).json({
+      success: true,
+      message: "Account deleted. Payment history has been retained for records.",
+    });
+  } catch (error) {
+    console.error("Account deletion failed:", error.message);
+    return res.status(500).json({ success: false, message: "Could not delete your account." });
+  }
 };

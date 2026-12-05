@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 export const DEFAULT_FEATURE_COSTS = {
   interview_report: { label: "Interview preparation report", credits: 5 },
   resume_creation: { label: "AI resume creation", credits: 5 },
-  mock_interview: { label: "50-question mock interview", credits: 20 },
+  mock_interview: { label: "60-question mock interview", credits: 20 },
   mock_evaluation: { label: "Mock interview evaluation", credits: 10 },
 };
 const FREE_FEATURE_ACCESS = ["interview_report", "mock_interview", "mock_evaluation"];
@@ -21,25 +21,21 @@ export const getFeatureCost = async (key, userId) => {
     error.code = "FEATURE_DISABLED";
     throw error;
   }
-  const user = await userModel.findById(userId).select("featureAccess").lean();
+  const user = await userModel.findById(userId).select("featureAccess credits role").lean();
   if (!user) throw new Error("User account no longer exists.");
+  if ((user.credits || 0) <= 0) { const error = new Error("You need available credits to use AI features. Please purchase a plan."); error.code = "INSUFFICIENT_CREDITS"; throw error; }
   const allowedFeatures = Array.isArray(user.featureAccess) ? user.featureAccess : FREE_FEATURE_ACCESS;
-  if (!allowedFeatures.includes(key)) {
+  if (user.role !== "admin" && !allowedFeatures.includes(key)) {
     const error = new Error("Your current plan does not include this feature. Purchase a plan that unlocks it.");
     error.code = "FEATURE_NOT_INCLUDED";
     throw error;
   }
-  return setting?.credits ?? defaults.credits;
+  return Math.max(1, setting?.credits ?? defaults.credits);
 };
 
 export const spendCredits = async ({ userId, amount, feature, description }) => {
-  if (!Number.isInteger(amount) || amount < 0) {
-    throw new Error("Credit cost must be a non-negative integer.");
-  }
-  if (amount === 0) {
-    const user = await userModel.findById(userId).select("credits");
-    if (!user) throw new Error("User account no longer exists.");
-    return user.credits || 0;
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error("Credit cost must be a positive integer.");
   }
   const session = await mongoose.startSession();
   let result;
@@ -104,10 +100,6 @@ export const runWithCredits = async ({ userId, key, description }, operation) =>
     feature: key,
     description: description || DEFAULT_FEATURE_COSTS[key].label,
   });
-  if (amount === 0) {
-    const result = await operation();
-    return { result, creditsUsed: 0, balanceAfterSpend };
-  }
   try {
     const result = await operation();
     return { result, creditsUsed: amount, balanceAfterSpend };

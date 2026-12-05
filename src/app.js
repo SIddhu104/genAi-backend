@@ -5,6 +5,7 @@ import cors from 'cors'
 import interviewRouter from "./routes/interview.routes.js";
 import { platformRouter, adminRouter } from "./routes/platform.routes.js";
 import { stripeWebhook } from "./controller/billing.controller.js";
+import notificationRouter from "./routes/notification.routes.js";
 
 const app =express()
 
@@ -36,6 +37,7 @@ app.use('/api/auth',authRouter)
 app.use('/api/interview',interviewRouter)
 app.use('/api/platform',platformRouter)
 app.use('/api/admin',adminRouter)
+app.use('/api/notifications',notificationRouter)
 
 // Global error handling middleware (avoid leaking stack traces or secrets).
 app.use((err, req, res, next) => {

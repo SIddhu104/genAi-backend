@@ -35,6 +35,7 @@ export const createCheckoutSession = async (req, res) => {
       metadata: {
         userId: String(user._id),
         planId: String(plan._id),
+        planName: plan.name,
         credits: String(plan.credits),
         features: JSON.stringify(plan.features || []),
       },
@@ -108,6 +109,7 @@ export const stripeWebhook = async (req, res) => {
       await Payment.create([{
         user: userId,
         plan: planId,
+        planName: String(checkout.metadata?.planName || "").slice(0, 80),
         stripeSessionId: checkout.id,
         amountMinor: checkout.amount_total,
         currency: checkout.currency,

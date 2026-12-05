@@ -1,9 +1,10 @@
-import { generateInterviewReport,generateResumeHtml } from "../services/ai.service.js";
+import { generateInterviewReport, generateResumeDraft, generateResumeHtml } from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
 import MockInterview from "../models/mockInterview.model.js";
 import userModel from "../models/user.model.js";
 import { createMockQuestions, evaluateMockAnswers } from "../services/mockInterview.service.js";
 import { runWithCredits } from "../services/credits.service.js";
+import SiteContent, { DEFAULT_RESUME_FORMAT } from "../models/siteContent.model.js";
 import mongoose from "mongoose";
 
 /**
@@ -169,6 +170,69 @@ const generateResumePdfController = async (req, res) => {
   }
 };
 
+const generateResumeBuilderController = async (req, res) => {
+  try {
+    const jobTitle = String(req.body?.jobTitle || "").trim();
+    const jobDescription = String(req.body?.jobDescription || "").trim();
+    if (jobTitle.length > 120 || jobDescription.length > 5000) {
+      return res.status(400).json({ success: false, message: "The target role must be under 120 characters and the job description under 5,000 characters." });
+    }
+
+    let resumeText = "";
+    if (req.file) {
+      if (req.file.mimetype !== "application/pdf") {
+        return res.status(400).json({ success: false, message: "Please upload a PDF resume." });
+      }
+      try {
+        const { getDocumentProxy, extractText } = await import("unpdf");
+        const pdf = await getDocumentProxy(Uint8Array.from(req.file.buffer));
+        const extracted = await extractText(pdf, { mergePages: true });
+        resumeText = String(extracted.text || "").trim();
+      } catch {
+        return res.status(400).json({ success: false, message: "Could not read the uploaded PDF. Please use a text-based PDF resume." });
+      }
+    } else {
+      const user = await userModel.findById(req.user.id).select("+profile.resumeText");
+      resumeText = String(user?.profile?.resumeText || "").trim();
+    }
+    if (!resumeText) {
+      return res.status(400).json({ success: false, message: "Upload a PDF resume or save one in your profile before generating a draft." });
+    }
+
+    const savedFormat = await SiteContent.findOne({ key: "resume-format" }).select("title body").lean();
+    const format = savedFormat || DEFAULT_RESUME_FORMAT;
+    const { result: resume, creditsUsed, balanceAfterSpend } = await runWithCredits({
+      userId: req.user.id,
+      key: "resume_creation",
+      description: "AI resume builder",
+    }, () => generateResumeDraft({
+      resumeText,
+      jobTitle,
+      jobDescription,
+      formatTitle: format.title,
+      formatInstructions: format.body,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      message: "Resume draft generated. Review and edit it before exporting.",
+      resume,
+      formatTitle: format.title,
+      creditsUsed,
+      creditsRemaining: balanceAfterSpend,
+    });
+  } catch (error) {
+    console.error("Resume builder generation failed:", error);
+    if (error.code === "INSUFFICIENT_CREDITS") {
+      return res.status(402).json({ success: false, message: error.message });
+    }
+    if (error.code === "FEATURE_DISABLED" || error.code === "FEATURE_NOT_INCLUDED") {
+      return res.status(403).json({ success: false, message: error.message });
+    }
+    return res.status(502).json({ success: false, message: "Could not generate a resume draft. Please try again." });
+  }
+};
+
 const createMockInterviewController = async (req, res) => {
   const { jobRole, difficulty = "medium", jobDescription = "" } = req.body || {};
   const allowedDifficulties = ["easy", "medium", "hard"];
@@ -231,7 +295,7 @@ const createMockInterviewController = async (req, res) => {
       return res.status(403).json({ success: false, message: error.message });
     }
     if (error.code === "AI_GENERATION_FAILED") {
-      return res.status(502).json({ success: false, message: "AI could not generate the required 50 questions. Please retry." });
+      return res.status(502).json({ success: false, message: "AI could not generate the required 60 questions. Please retry." });
     }
     return res.status(500).json({ success: false, message: "Failed to generate mock interview." });
   }
@@ -374,6 +438,7 @@ export default {
   getInterviewReportByIdController,
   getAllInterviewReportsController,
   generateResumePdfController,
+  generateResumeBuilderController,
   createMockInterviewController,
   submitMockInterviewController,
   getMockInterviewController,

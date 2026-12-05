@@ -231,3 +231,87 @@ export const generateResumeHtml = async ({
     throw err;
   }
 };
+
+const resumeDraftJsonSchema = {
+  type: "object",
+  properties: {
+    fullName: { type: "string" },
+    email: { type: "string" },
+    phone: { type: "string" },
+    location: { type: "string" },
+    linkedin: { type: "string" },
+    summary: { type: "string" },
+    skills: { type: "array", items: { type: "string" } },
+    experience: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          company: { type: "string" },
+          location: { type: "string" },
+          period: { type: "string" },
+          highlights: { type: "array", items: { type: "string" } },
+        },
+        required: ["title", "company", "location", "period", "highlights"],
+      },
+    },
+    education: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          degree: { type: "string" },
+          institution: { type: "string" },
+          location: { type: "string" },
+          period: { type: "string" },
+          details: { type: "string" },
+        },
+        required: ["degree", "institution", "location", "period", "details"],
+      },
+    },
+    projects: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          technologies: { type: "array", items: { type: "string" } },
+          description: { type: "string" },
+        },
+        required: ["name", "technologies", "description"],
+      },
+    },
+  },
+  required: ["fullName", "email", "phone", "location", "linkedin", "summary", "skills", "experience", "education", "projects"],
+};
+
+const resumeDraftSchema = z.fromJSONSchema(resumeDraftJsonSchema);
+
+export const generateResumeDraft = async ({ resumeText, jobTitle, jobDescription, formatTitle, formatInstructions }) => {
+  const prompt = `Create a truthful, ATS-friendly resume draft using only the candidate information below.
+
+The candidate wants to target this role: ${jobTitle || "Use the role most supported by the resume"}
+Job description for tailoring (optional):
+${jobDescription || "Not provided"}
+
+Administrator-selected resume format: ${formatTitle}
+Formatting instructions:
+${formatInstructions}
+
+Source resume:
+${resumeText.slice(0, 18000)}
+
+Return JSON only, matching the response schema. Do not invent personal details, employers, dates, degrees, achievements, links, or skills. Use empty strings or empty arrays when information is missing. Keep summary concise and experience highlights specific to source facts. Use reverse chronological order when dates are available.`;
+
+  const response = await ai.models.generateContent({
+    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+    contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      responseJsonSchema: resumeDraftJsonSchema,
+      maxOutputTokens: 7000,
+    },
+  });
+  return resumeDraftSchema.parse(JSON.parse(response.text));
+};

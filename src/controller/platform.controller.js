@@ -4,10 +4,12 @@ import crypto from "node:crypto";
 import ExcelJS from "exceljs";
 import userModel from "../models/user.model.js";
 import Plan from "../models/plan.model.js";
-import SiteContent from "../models/siteContent.model.js";
+import SiteContent, { DEFAULT_RESUME_FORMAT } from "../models/siteContent.model.js";
 import SupportTicket from "../models/supportTicket.model.js";
 import CreditTransaction from "../models/creditTransaction.model.js";
 import FeaturePricing from "../models/featurePricing.model.js";
+import Notification from "../models/notification.model.js";
+import Announcement from "../models/announcement.model.js";
 import { DEFAULT_FEATURE_COSTS } from "../services/credits.service.js";
 import { getOwnerEmail, sendApplicationEmail, sendVerificationEmail } from "./auth.controller.js";
 
@@ -25,7 +27,6 @@ const publicContent = {
     body: "This starter privacy notice is not legal advice. Interview Studio processes account details, resumes, interview inputs, support messages, and payment references to provide the service. AI providers may process submitted prompts to generate results. Do not upload sensitive information you do not want processed. Payment card details are handled by Stripe and are not stored by this application. Contact the site administrator to ask about access, correction, or deletion of personal data. Replace this template with a notice reviewed for your business, providers, retention practices, and jurisdiction.",
   },
 };
-
 const validId = id => mongoose.isValidObjectId(id);
 const featureKeys = Object.keys(DEFAULT_FEATURE_COSTS);
 
@@ -67,25 +68,60 @@ export const updateAdminContent = async (req, res) => {
   return res.status(200).json({ success: true, content });
 };
 
+export const getResumeFormat = async (req, res) => {
+  const saved = await SiteContent.findOne({ key: "resume-format" }).select("title").lean();
+  return res.status(200).json({ success: true, format: saved || DEFAULT_RESUME_FORMAT });
+};
+
+export const getAdminResumeFormat = async (req, res) => {
+  const saved = await SiteContent.findOne({ key: "resume-format" }).select("title body updatedAt").lean();
+  return res.status(200).json({ success: true, format: saved || DEFAULT_RESUME_FORMAT });
+};
+
+export const updateAdminResumeFormat = async (req, res) => {
+  const title = String(req.body?.title || "").trim();
+  const body = String(req.body?.body || "").trim();
+  if (!title || title.length > 120 || !body || body.length > 5000) {
+    return res.status(400).json({ message: "Provide a format name and instructions up to 5,000 characters." });
+  }
+  const format = await SiteContent.findOneAndUpdate(
+    { key: "resume-format" },
+    { $set: { title, body, updatedBy: req.user.id } },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+  ).select("title body updatedAt");
+  return res.status(200).json({ success: true, format });
+};
+
 export const getAdminUsers = async (req, res) => {
-  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const requestedPage = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
   const search = String(req.query.search || "").trim().slice(0, 100);
-  const filter = search ? { $or: [
-    { username: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
-    { email: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
-  ] } : {};
-  const [users, total] = await Promise.all([
-    userModel.find(filter).select("username email role credits isActive isEmailVerified createdAt")
-      .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-    userModel.countDocuments(filter),
-  ]);
+  const role = String(req.query.role || "");
+  if (role && !["user", "admin"].includes(role)) {
+    return res.status(400).json({ message: "Role must be user or admin." });
+  }
+  const filter = {
+    ...(role ? { role } : {}),
+    ...(search ? { $or: [
+      { username: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+      { email: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+      ...(mongoose.isValidObjectId(search) ? [{ _id: new mongoose.Types.ObjectId(search) }] : []),
+    ] } : {}),
+  };
+  const total = await userModel.countDocuments(filter);
+  const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / limit)));
+  const users = await userModel.find(filter).select("username email role credits isActive isEmailVerified createdAt")
+    .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean();
   return res.status(200).json({ success: true, users, page, limit, total });
 };
 
 export const createAdminUser = async (req, res) => {
   const username = String(req.body?.username || "").trim();
   const email = String(req.body?.email || "").trim().toLowerCase();
+  const role = req.body?.role === undefined ? "user" : req.body.role;
+  if (!["user", "admin"].includes(role)) {
+    return res.status(400).json({ message: "Role must be user or admin." });
+  }
   if (username.length < 2 || username.length > 40 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
     return res.status(400).json({ message: "Provide a username (2–40 characters) and a valid email address." });
   }
@@ -96,6 +132,7 @@ export const createAdminUser = async (req, res) => {
   const user = await userModel.create({
     username,
     email,
+    role,
     password: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12),
     isEmailVerified: false,
     emailVerificationToken: crypto.createHash("sha256").update(rawToken).digest("hex"),
@@ -106,15 +143,18 @@ export const createAdminUser = async (req, res) => {
     await sendVerificationEmail(user, rawToken);
   } catch (error) {
     console.error("Admin-created user verification email failed:", { code: error.code, responseCode: error.responseCode });
+    const message = role === "admin"
+      ? "Administrator account created, but the verification message could not be sent. The admin can request a resend from the login page."
+      : "User created but the verification message could not be sent. The user can request a resend from the login page.";
     return res.status(201).json({
       success: true,
-      message: "User created but the verification message could not be sent. The user can request a resend from the login page.",
+      message,
       user: { id: user._id, username, email, role: user.role, credits: user.credits, isEmailVerified: false },
     });
   }
   return res.status(201).json({
     success: true,
-    message: "User created. A verification email was sent.",
+    message: role === "admin" ? "Administrator account created. A verification email was sent." : "User created. A verification email was sent.",
     user: { id: user._id, username, email, role: user.role, credits: user.credits, isEmailVerified: false },
   });
 };
@@ -123,7 +163,7 @@ export const updateAdminUser = async (req, res) => {
   const { userId } = req.params;
   if (!validId(userId)) return res.status(400).json({ message: "Invalid user ID." });
   const updates = {};
-  const allowedFields = ["username", "email", "role", "isActive", "isEmailVerified"];
+  const allowedFields = ["username", "email", "role", "isActive"];
   for (const key of allowedFields) {
     if (Object.hasOwn(req.body || {}, key)) updates[key] = req.body[key];
   }
@@ -144,8 +184,8 @@ export const updateAdminUser = async (req, res) => {
   if (updates.username && (String(updates.username).trim().length < 2 || String(updates.username).length > 40)) {
     return res.status(400).json({ message: "Username must be between 2 and 40 characters." });
   }
-  if ([updates.isActive, updates.isEmailVerified].some(value => value !== undefined && typeof value !== "boolean")) {
-    return res.status(400).json({ message: "Account status fields must be boolean." });
+  if (updates.isActive !== undefined && typeof updates.isActive !== "boolean") {
+    return res.status(400).json({ message: "Account status must be boolean." });
   }
   if (userId === req.user.id && (updates.role === "user" || updates.isActive === false)) {
     return res.status(400).json({ message: "You cannot revoke your own admin access or disable your account." });
@@ -183,6 +223,7 @@ export const exportAdminUsers = async (req, res) => {
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet("Users");
   worksheet.columns = [
+    { header: "User ID", key: "id", width: 26 },
     { header: "Username", key: "username", width: 24 },
     { header: "Email", key: "email", width: 36 },
     { header: "Role", key: "role", width: 14 },
@@ -192,6 +233,7 @@ export const exportAdminUsers = async (req, res) => {
     { header: "CreatedAt", key: "createdAt", width: 24 },
   ];
   worksheet.addRows(users.map(user => ({
+    id: String(user._id),
     username: user.username,
     email: user.email,
     role: user.role,
@@ -282,9 +324,14 @@ export const updatePlan = async (req, res) => {
 
 export const deletePlan = async (req, res) => {
   if (!validId(req.params.planId)) return res.status(400).json({ message: "Invalid plan ID." });
-  const plan = await Plan.findByIdAndUpdate(req.params.planId, { $set: { active: false } }, { new: true });
+  const plan = await Plan.findById(req.params.planId);
   if (!plan) return res.status(404).json({ message: "Plan not found." });
-  return res.status(200).json({ success: true, message: "Plan disabled." });
+  await Payment.updateMany(
+    { plan: plan._id, $or: [{ planName: { $exists: false } }, { planName: "" }] },
+    { $set: { planName: plan.name } },
+  );
+  await plan.deleteOne();
+  return res.status(200).json({ success: true, message: "Plan deleted permanently." });
 };
 
 export const listFeaturePricing = async (req, res) => {
@@ -330,6 +377,7 @@ export const submitContactMessage = async (req, res) => {
     name, email, subject, user: req.user?.id,
     messages: [{ sender: "user", name, body }],
   });
+  await Notification.create({ audience: "admin", title: "New contact message", body: `${name} (${email}) sent: ${subject}`, href: "/admin?section=ContactInbox" });
   const supportEmail = getOwnerEmail();
   if (supportEmail) {
     try {
@@ -386,6 +434,7 @@ export const replyToSupportTicket = async (req, res) => {
   ticket.status = "in-progress";
   ticket.lastMessageAt = new Date();
   await ticket.save();
+  if (ticket.user) await Notification.create({ audience: "user", user: ticket.user, title: "Support replied", body: `A reply was sent regarding: ${ticket.subject}`, href: "/contact" });
   return res.status(200).json({ success: true, ticket });
 };
 
@@ -424,4 +473,78 @@ export const grantUserCredits = async (req, res) => {
     await session.endSession();
   }
   return res.status(200).json({ success: true, credits: balance });
+};
+
+
+export const sendAdminVerificationEmail = async (req, res) => {
+  const { userId } = req.params;
+  if (!validId(userId)) return res.status(400).json({ message: "Invalid user ID." });
+  const user = await userModel.findById(userId).select("+emailVerificationToken +emailVerificationExpires +emailVerificationLastSentAt");
+  if (!user) return res.status(404).json({ message: "User not found." });
+  if (user.isEmailVerified) return res.status(409).json({ message: "This email address is already verified." });
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  user.emailVerificationToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+  user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  user.emailVerificationLastSentAt = new Date();
+  await user.save();
+  try {
+    await sendVerificationEmail(user, rawToken);
+    return res.status(200).json({ success: true, message: `Verification email sent to ${user.email}.` });
+  } catch (error) {
+    console.error("Admin verification email failed:", { code: error.code, responseCode: error.responseCode });
+    return res.status(502).json({ success: false, message: "Verification email could not be sent. Check SMTP configuration." });
+  }
+};
+
+
+export const listAnnouncements = async (req, res) => {
+  const announcements = await Announcement.find({ active: true }).select("title body createdAt").sort({ createdAt: -1 }).limit(20).lean();
+  return res.status(200).json({ success: true, announcements });
+};
+
+export const listAdminAnnouncements = async (req, res) => {
+  const announcements = await Announcement.find().sort({ createdAt: -1 }).limit(100).lean();
+  return res.status(200).json({ success: true, announcements });
+};
+
+export const createAnnouncement = async (req, res) => {
+  const title = String(req.body?.title || "").trim();
+  const body = String(req.body?.body || "").trim();
+  const active = req.body?.active !== false;
+  if (!title || title.length > 160 || !body || body.length > 5000) {
+    return res.status(400).json({ message: "Announcement title and body are required (up to 5,000 characters)." });
+  }
+  const announcement = await Announcement.create({ title, body, active, createdBy: req.user.id });
+  if (active) {
+    const recipients = await userModel.find({ isActive: true, role: "user" }).select("_id").lean();
+    if (recipients.length) await Notification.insertMany(recipients.map(({ _id }) => ({
+      audience: "user", user: _id, title: "New announcement", body: title, href: "/",
+    })));
+  }
+  return res.status(201).json({ success: true, announcement });
+};
+
+export const updateAnnouncement = async (req, res) => {
+  if (!validId(req.params.announcementId)) return res.status(400).json({ message: "Invalid announcement ID." });
+  const updates = {};
+  for (const field of ["title", "body", "active"]) { if (Object.hasOwn(req.body || {}, field)) updates[field] = req.body[field]; }
+  if (updates.title !== undefined && (!String(updates.title).trim() || String(updates.title).length > 160)) return res.status(400).json({ message: "Title must be 1–160 characters." });
+  if (updates.body !== undefined && (!String(updates.body).trim() || String(updates.body).length > 5000)) return res.status(400).json({ message: "Body must be 1–5,000 characters." });
+  const announcement = await Announcement.findByIdAndUpdate(req.params.announcementId, { $set: updates }, { new: true, runValidators: true });
+  if (!announcement) return res.status(404).json({ message: "Announcement not found." });
+  return res.status(200).json({ success: true, announcement });
+};
+
+export const deleteAnnouncement = async (req, res) => {
+  if (!validId(req.params.announcementId)) return res.status(400).json({ message: "Invalid announcement ID." });
+  const result = await Announcement.deleteOne({ _id: req.params.announcementId });
+  if (!result.deletedCount) return res.status(404).json({ message: "Announcement not found." });
+  return res.status(200).json({ success: true, message: "Announcement deleted." });
+};
+
+
+export const listAdminPayments = async (req, res) => {
+  const Payment = (await import("../models/payment.model.js")).default;
+  const payments = await Payment.find().populate("user", "username email").populate("plan", "name").sort({ createdAt: -1 }).limit(500).lean();
+  return res.status(200).json({ success: true, payments });
 };

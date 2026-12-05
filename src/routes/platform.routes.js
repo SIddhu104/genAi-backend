@@ -3,14 +3,24 @@ import authUser from "../middlewares/auth.middleware.js";
 import requireAdmin from "../middlewares/admin.middleware.js";
 import {
   getPublicContent,
+  listAnnouncements,
+  listAdminAnnouncements,
+  listAdminPayments,
+  createAnnouncement,
+  updateAnnouncement,
+  deleteAnnouncement,
   getAdminContent,
   updateAdminContent,
+  getResumeFormat,
+  getAdminResumeFormat,
+  updateAdminResumeFormat,
   getAdminUsers,
   createAdminUser,
   updateAdminUser,
   deleteAdminUser,
   exportAdminUsers,
   sendAdminEmail,
+  sendAdminVerificationEmail,
   listPlans,
   listAdminPlans,
   createPlan,
@@ -31,8 +41,11 @@ import { createCheckoutSession, getPaymentHistory } from "../controller/billing.
 const publicRouter = Router();
 publicRouter.use(authUser);
 publicRouter.get("/content/:key", getPublicContent);
+publicRouter.get("/announcements", listAnnouncements);
 publicRouter.post("/contact", submitContactMessage);
 publicRouter.get("/plans", listPlans);
+publicRouter.get("/features", listFeaturePricing);
+publicRouter.get("/resume-format", getResumeFormat);
 publicRouter.get("/credits", getCreditHistory);
 publicRouter.post("/checkout", createCheckoutSession);
 publicRouter.get("/payments", getPaymentHistory);
@@ -43,6 +56,7 @@ adminRouter.get("/users", getAdminUsers);
 adminRouter.post("/users", createAdminUser);
 adminRouter.get("/users/export", exportAdminUsers);
 adminRouter.post("/email", sendAdminEmail);
+adminRouter.post("/users/:userId/verification-email", sendAdminVerificationEmail);
 adminRouter.patch("/users/:userId", updateAdminUser);
 adminRouter.delete("/users/:userId", deleteAdminUser);
 adminRouter.get("/users/:userId/credits", getCreditHistory);
@@ -53,8 +67,15 @@ adminRouter.patch("/plans/:planId", updatePlan);
 adminRouter.delete("/plans/:planId", deletePlan);
 adminRouter.get("/features", listFeaturePricing);
 adminRouter.put("/features/:featureKey", updateFeaturePricing);
+adminRouter.get("/payments", listAdminPayments);
+adminRouter.get("/announcements", listAdminAnnouncements);
+adminRouter.post("/announcements", createAnnouncement);
+adminRouter.patch("/announcements/:announcementId", updateAnnouncement);
+adminRouter.delete("/announcements/:announcementId", deleteAnnouncement);
 adminRouter.get("/content", getAdminContent);
 adminRouter.put("/content/:key", updateAdminContent);
+adminRouter.get("/resume-format", getAdminResumeFormat);
+adminRouter.put("/resume-format", updateAdminResumeFormat);
 adminRouter.get("/support", listSupportTickets);
 adminRouter.get("/support/:ticketId", getSupportTicket);
 adminRouter.patch("/support/:ticketId", updateSupportTicket);

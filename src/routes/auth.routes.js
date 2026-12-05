@@ -9,6 +9,7 @@ import {
   requestPasswordResetController,
   resetPasswordController,
   updateProfileResumeController,
+  deleteAccountController,
   verifyEmailController,
 } from "../controller/auth.controller.js";
 import authUser from "../middlewares/auth.middleware.js";
@@ -26,4 +27,5 @@ authRouter.get('/logout', logoutController);
 authRouter.get('/get-me', authUser, getMeController);
 authRouter.get('/profile', authUser, getProfileController);
 authRouter.put('/profile/resume', authUser, upload.single("resume"), updateProfileResumeController);
+authRouter.delete('/account', authUser, deleteAccountController);
 export default authRouter;
