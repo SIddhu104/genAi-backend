@@ -201,13 +201,19 @@ const generateResumeBuilderController = async (req, res) => {
     if (jobTitle.length > 120 || jobDescription.length > 5000) {
       return res.status(400).json({ success: false, message: "The target role must be under 120 characters and the job description under 5,000 characters." });
     }
-    if (!mongoose.isValidObjectId(templateId)) {
-      return res.status(400).json({ success: false, message: "Select a resume template before generating your draft." });
+    let template;
+    if (templateId) {
+      if (!mongoose.isValidObjectId(templateId)) {
+        return res.status(400).json({ success: false, message: "The selected resume template is invalid." });
+      }
+      template = await ResumeTemplate.findById(templateId).select("name layout");
+      if (!template) {
+        return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
+      }
+    } else {
+      template = await ResumeTemplate.findOne().sort({ createdAt: -1 }).select("name layout");
     }
-    const template = await ResumeTemplate.findById(templateId).select("name layout");
-    if (!template) {
-      return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
-    }
+    template ||= { _id: "", name: "Modern", layout: "modern" };
 
     let resumeText = "";
     if (req.file) {
@@ -244,7 +250,7 @@ const generateResumeBuilderController = async (req, res) => {
       success: true,
       message: "Resume draft generated. Review and edit it before exporting.",
       resume,
-      template: { _id: String(template._id), name: template.name, layout: template.layout },
+      template: { _id: String(template._id || ""), name: template.name, layout: template.layout },
       creditsUsed,
       creditsRemaining: balanceAfterSpend,
     });
@@ -262,20 +268,26 @@ const generateResumeBuilderController = async (req, res) => {
 
 const downloadResumeBuilderPdfController = async (req, res) => {
   const templateId = String(req.body?.templateId || "");
-  if (!mongoose.isValidObjectId(templateId)) {
-    return res.status(400).json({ success: false, message: "Select a valid resume template." });
-  }
   const parsedResume = resumeDraftSchema.safeParse(req.body?.resume);
   if (!parsedResume.success) {
     return res.status(400).json({ success: false, message: "The edited resume contains invalid or oversized fields." });
   }
-  const template = await ResumeTemplate.findById(templateId).select("layout");
-  if (!template) {
-    return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
+  let template;
+  if (templateId) {
+    if (!mongoose.isValidObjectId(templateId)) {
+      return res.status(400).json({ success: false, message: "The selected resume template is invalid." });
+    }
+    template = await ResumeTemplate.findById(templateId).select("layout");
+    if (!template) {
+      return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
+    }
+  } else {
+    template = await ResumeTemplate.findOne().sort({ createdAt: -1 }).select("layout");
   }
+  const layout = template?.layout || "modern";
 
   try {
-    const pdf = await createResumePdf(parsedResume.data, template.layout);
+    const pdf = await createResumePdf(parsedResume.data, layout);
     const fileName = (parsedResume.data.fullName || "resume")
       .trim()
       .replace(/[^\w.-]+/g, "-")
