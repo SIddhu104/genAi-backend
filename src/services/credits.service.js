@@ -9,7 +9,6 @@ export const DEFAULT_FEATURE_COSTS = {
   resume_creation: { label: "AI resume creation", credits: 5 },
   mock_interview: { label: "AI mock interview (questions and evaluation)", credits: 20 },
 };
-const FREE_FEATURE_ACCESS = ["interview_report", "mock_interview"];
 const insufficientCreditsError = message => {
   const error = new Error(message);
   error.code = "INSUFFICIENT_CREDITS";
@@ -25,16 +24,10 @@ export const getFeatureCost = async (key, userId) => {
     error.code = "FEATURE_DISABLED";
     throw error;
   }
-  const user = await userModel.findById(userId).select("featureAccess credits role").lean();
+  const user = await userModel.findById(userId).select("credits").lean();
   if (!user) throw new Error("User account no longer exists.");
   if ((user.credits || 0) <= 0) {
     throw insufficientCreditsError("You are out of credits. Choose a plan to continue.");
-  }
-  const allowedFeatures = Array.isArray(user.featureAccess) ? user.featureAccess : FREE_FEATURE_ACCESS;
-  if (user.role !== "admin" && !allowedFeatures.includes(key)) {
-    const error = new Error("Your current plan does not include this feature. Purchase a plan that unlocks it.");
-    error.code = "FEATURE_NOT_INCLUDED";
-    throw error;
   }
   return setting?.credits ?? defaults.credits;
 };

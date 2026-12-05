@@ -63,9 +63,6 @@ const generateInterviewReportController = async (req, res) => {
     if (error.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: error.message });
     }
-    if (error.code === "FEATURE_NOT_INCLUDED") {
-      return res.status(403).json({ success: false, message: error.message });
-    }
     return res.status(500).json({
       success: false,
       message: "Failed to generate interview report.",
@@ -183,9 +180,6 @@ const generateResumePdfController = async (req, res) => {
     if (err.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: err.message });
     }
-    if (err.code === "FEATURE_NOT_INCLUDED") {
-      return res.status(403).json({ success: false, message: err.message });
-    }
     return res.status(500).json({
       success: false,
       message: "Failed to generate resume PDF.",
@@ -259,7 +253,7 @@ const generateResumeBuilderController = async (req, res) => {
     if (error.code === "INSUFFICIENT_CREDITS") {
       return res.status(402).json({ success: false, code: error.code, message: error.message });
     }
-    if (error.code === "FEATURE_DISABLED" || error.code === "FEATURE_NOT_INCLUDED") {
+    if (error.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: error.message });
     }
     return res.status(502).json({ success: false, message: "Could not generate a resume draft. Please try again." });
@@ -358,9 +352,6 @@ const createMockInterviewController = async (req, res) => {
       return res.status(402).json({ success: false, code: error.code, message: error.message });
     }
     if (error.code === "FEATURE_DISABLED") {
-      return res.status(403).json({ success: false, message: error.message });
-    }
-    if (error.code === "FEATURE_NOT_INCLUDED") {
       return res.status(403).json({ success: false, message: error.message });
     }
     if (error.code === "AI_GENERATION_FAILED") {
