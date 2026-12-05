@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   getMeController,
+  deleteMyAccountController,
   getProfileController,
   loginController,
   logoutController,
@@ -25,5 +26,6 @@ authRouter.post('/logout', logoutController);
 authRouter.get('/logout', logoutController);
 authRouter.get('/get-me', authUser, getMeController);
 authRouter.get('/profile', authUser, getProfileController);
+authRouter.delete('/account', authUser, deleteMyAccountController);
 authRouter.put('/profile/resume', authUser, upload.single("resume"), updateProfileResumeController);
 export default authRouter;

@@ -93,8 +93,8 @@ const issueAuth = async (user, res) => {
     id: user._id,
     username: user.username,
     tokenVersion: user.tokenVersion || 0,
-  }, process.env.JWT_SECRET_KEY, { expiresIn: "1d" });
-  res.cookie("token", token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: process.env.NODE_ENV === "production" ? "none" : "lax", maxAge: 86400000 });
+  }, process.env.JWT_SECRET_KEY, { expiresIn: "6h" });
+  res.cookie("token", token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: process.env.NODE_ENV === "production" ? "none" : "lax", maxAge: 6 * 60 * 60 * 1000 });
   return {
     token,
     user: {
@@ -359,10 +359,11 @@ export const updateProfileResumeController = async (req, res) => {
 
 export const loginController = async (req, res) => {
   try {
-    const email = normalizeEmail(req.body?.email);
+    const identifier = String(req.body?.identifier ?? req.body?.email ?? req.body?.username ?? "").trim();
     const password = String(req.body?.password || "");
-    if (!validEmail(email) || !password) return res.status(400).json({ message: "Enter a valid email and password." });
-    const user = await userModel.findOne({ email });
+    if (!identifier || !password) return res.status(400).json({ message: "Enter your username or email and password." });
+    const email = normalizeEmail(identifier);
+    const user = await userModel.findOne({ $or: [{ email }, { username: identifier }] });
     if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ message: "Invalid email or password." });
     if (!user.isActive) return res.status(403).json({ message: "This account is currently disabled. Contact support for assistance." });
     if (isOwnerAccount(email) && user.role !== "admin") {
@@ -401,4 +402,17 @@ export const getMeController = async (req, res) => {
   const user = await userModel.findById(req.user.id);
   if (!user) return res.status(404).json({ message: "User not found." });
   return res.status(200).json({ success: true, user: { id: user._id, username: user.username, email: user.email, isEmailVerified: user.isEmailVerified, role: user.role, credits: user.credits } });
+};
+
+export const deleteMyAccountController = async (req, res) => {
+  try {
+    await userModel.deleteOne({ _id: req.user.id });
+    const token = req.cookies?.token || req.headers.authorization?.split(" ")[1];
+    if (token) await tokenBlacklistModel.updateOne({ token }, { $setOnInsert: { token } }, { upsert: true });
+    res.clearCookie("token", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: process.env.NODE_ENV === "production" ? "none" : "lax" });
+    return res.status(200).json({ success: true, message: "Your account has been deleted." });
+  } catch (error) {
+    console.error("Account deletion failed:", error);
+    return res.status(500).json({ message: "Could not delete your account." });
+  }
 };

@@ -21,7 +21,8 @@ export const getFeatureCost = async (key, userId) => {
     error.code = "FEATURE_DISABLED";
     throw error;
   }
-  const user = await userModel.findById(userId).select("featureAccess").lean();
+  const user = await userModel.findById(userId).select("featureAccess role").lean();
+  if (user?.role === "admin") return 0;
   if (!user) throw new Error("User account no longer exists.");
   const allowedFeatures = Array.isArray(user.featureAccess) ? user.featureAccess : FREE_FEATURE_ACCESS;
   if (!allowedFeatures.includes(key)) {
