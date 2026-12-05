@@ -256,6 +256,20 @@ const generateResumeBuilderController = async (req, res) => {
     if (error.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: error.message });
     }
+    if (error.code === "AI_RESUME_INVALID_RESPONSE") {
+      return res.status(502).json({
+        success: false,
+        code: error.code,
+        message: "The AI returned incomplete resume content. Please retry with a text-based PDF resume.",
+      });
+    }
+    const providerStatus = Number(error.status || error.response?.status);
+    if (providerStatus === 429) {
+      return res.status(503).json({ success: false, message: "The AI service is busy. Please wait a moment and retry." });
+    }
+    if (providerStatus === 401 || providerStatus === 403) {
+      return res.status(503).json({ success: false, message: "The AI service is not configured correctly. Please contact support." });
+    }
     return res.status(502).json({ success: false, message: "Could not generate a resume draft. Please try again." });
   }
 };

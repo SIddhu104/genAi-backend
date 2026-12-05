@@ -1,106 +1,173 @@
-import puppeteer from "puppeteer";
+import PDFDocument from "pdfkit";
 
-const escapeHtml = value => String(value ?? "")
-  .replaceAll("&", "&amp;")
-  .replaceAll("<", "&lt;")
-  .replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;")
-  .replaceAll("'", "&#39;");
-
-const renderList = (items, className = "") => {
-  if (!items?.length) return "";
-  return `<ul class="${className}">${items.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+const PAGE_MARGIN = 48;
+const PAGE_MARGINS = {
+  top: PAGE_MARGIN,
+  bottom: PAGE_MARGIN,
+  left: PAGE_MARGIN,
+  right: PAGE_MARGIN,
 };
+const COLORS = {
+  ink: "#172033",
+  muted: "#475569",
+  line: "#cbd5e1",
+  blue: "#1d4ed8",
+  navy: "#1e3a8a",
+  white: "#ffffff",
+};
+const textValue = value => String(value ?? "").trim();
 
-const renderResumeHtml = (resume, layout) => {
+export const createResumePdf = (resume, layout = "modern") => new Promise((resolve, reject) => {
+  const selectedLayout = ["classic", "sidebar"].includes(layout) ? layout : "modern";
+  const font = selectedLayout === "classic" ? "Times-Roman" : "Helvetica";
+  const boldFont = selectedLayout === "classic" ? "Times-Bold" : "Helvetica-Bold";
+  const sectionColor = selectedLayout === "classic" ? COLORS.ink : COLORS.blue;
+  const fullName = textValue(resume.fullName) || "Your Name";
   const contact = [resume.email, resume.phone, resume.location, resume.linkedin]
+    .map(textValue)
     .filter(Boolean)
-    .map(escapeHtml)
-    .join(" <span aria-hidden=\"true\">·</span> ");
-  const summary = resume.summary
-    ? `<section><h2>Professional Summary</h2><p>${escapeHtml(resume.summary)}</p></section>`
-    : "";
-  const skills = resume.skills.length
-    ? `<section><h2>Skills</h2>${renderList(resume.skills, "skills-list")}</section>`
-    : "";
-  const experience = resume.experience.length
-    ? `<section><h2>Experience</h2>${resume.experience.map(item => `
-        <article class="entry">
-          <div class="entry-heading"><h3>${escapeHtml(item.title)}</h3><span>${escapeHtml(item.period)}</span></div>
-          <p class="entry-subheading">${[item.company, item.location].filter(Boolean).map(escapeHtml).join(" · ")}</p>
-          ${renderList(item.highlights)}
-        </article>`).join("")}</section>`
-    : "";
-  const education = resume.education.length
-    ? `<section><h2>Education</h2>${resume.education.map(item => `
-        <article class="entry">
-          <div class="entry-heading"><h3>${escapeHtml(item.degree)}</h3><span>${escapeHtml(item.period)}</span></div>
-          <p class="entry-subheading">${[item.institution, item.location].filter(Boolean).map(escapeHtml).join(" · ")}</p>
-          ${item.details ? `<p>${escapeHtml(item.details)}</p>` : ""}
-        </article>`).join("")}</section>`
-    : "";
-  const projects = resume.projects.length
-    ? `<section><h2>Projects</h2>${resume.projects.map(item => `
-        <article class="entry">
-          <div class="entry-heading"><h3>${escapeHtml(item.name)}</h3><span>${item.technologies.map(escapeHtml).join(", ")}</span></div>
-          ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ""}
-        </article>`).join("")}</section>`
-    : "";
-
-  return `<!doctype html>
-    <html lang="en">
-      <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-          @page { size: A4; margin: 14mm; }
-          * { box-sizing: border-box; }
-          body { margin: 0; color: #172033; font: 10pt/1.5 Arial, sans-serif; }
-          .resume { width: 100%; }
-          header { padding-bottom: 12px; border-bottom: 2px solid #2563eb; }
-          header h1 { margin: 0 0 5px; font-size: 25pt; line-height: 1.15; }
-          header p { margin: 0; color: #475569; font-size: 9pt; overflow-wrap: anywhere; }
-          section { margin-top: 15px; break-inside: avoid; }
-          section h2 { margin: 0 0 7px; padding-bottom: 3px; border-bottom: 1px solid #bfdbfe; color: #1d4ed8; font-size: 10pt; letter-spacing: .08em; text-transform: uppercase; }
-          section p { margin: 3px 0; white-space: pre-line; }
-          ul { margin: 5px 0 0; padding-left: 18px; }
-          li { margin: 2px 0; }
-          .skills-list { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 0; list-style: none; }
-          .entry { margin-top: 8px; break-inside: avoid; }
-          .entry-heading { display: flex; justify-content: space-between; gap: 12px; }
-          .entry-heading h3 { margin: 0; font-size: 10pt; }
-          .entry-heading span { color: #475569; font-size: 9pt; text-align: right; }
-          .entry-subheading { color: #475569; font-size: 9pt; }
-          .layout-classic { font-family: Georgia, "Times New Roman", serif; }
-          .layout-classic header { border-color: #334155; text-align: left; }
-          .layout-classic section h2 { border-color: #94a3b8; color: #172033; }
-          .layout-classic .entry-heading h3 { font-size: 10.5pt; }
-          .layout-sidebar header { margin: -14mm -14mm 0; padding: 18mm 14mm 10mm; border: 0; background: #1e3a8a; color: #fff; }
-          .layout-sidebar header p { color: #e2e8f0; }
-          .layout-sidebar section h2 { border-color: #cbd5e1; color: #1e3a8a; }
-          .layout-sidebar .skills-list li { padding: 2px 7px; border-radius: 4px; background: #eff6ff; color: #1e3a8a; }
-        </style>
-      </head>
-      <body>
-        <main class="resume layout-${layout}">
-          <header><h1>${escapeHtml(resume.fullName || "Your Name")}</h1><p>${contact}</p></header>
-          ${summary}${skills}${experience}${education}${projects}
-        </main>
-      </body>
-    </html>`;
-};
-
-export const createResumePdf = async (resume, layout) => {
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    .join(" | ");
+  const doc = new PDFDocument({
+    size: "A4",
+    margins: PAGE_MARGINS,
+    info: { Title: `Resume - ${fullName}`, Author: fullName },
   });
+  const chunks = [];
+  doc.on("data", chunk => chunks.push(chunk));
+  doc.once("error", reject);
+  doc.once("end", () => resolve(Buffer.concat(chunks)));
+
+  const contentWidth = doc.page.width - PAGE_MARGINS.left - PAGE_MARGINS.right;
+  const bottomLimit = doc.page.height - PAGE_MARGINS.bottom;
+
+  const addPage = () => {
+    doc.addPage({ size: "A4", margins: PAGE_MARGINS });
+    doc.save();
+    doc.font("Helvetica-Bold").fontSize(8).fillColor(COLORS.muted)
+      .text(fullName, PAGE_MARGIN, 24, { width: contentWidth });
+    doc.moveTo(PAGE_MARGIN, 40).lineTo(PAGE_MARGIN + contentWidth, 40)
+      .strokeColor(COLORS.line).lineWidth(0.6).stroke();
+    doc.restore();
+    doc.y = 52;
+  };
+
+  const ensureSpace = height => {
+    if (doc.y + height > bottomLimit) addPage();
+  };
+
+  const paragraph = (value, options = {}) => {
+    const text = textValue(value);
+    if (!text) return;
+    const {
+      fontName = font,
+      fontSize = 9,
+      color = COLORS.ink,
+      indent = 0,
+      gap = 5,
+    } = options;
+    const width = contentWidth - indent;
+    doc.font(fontName).fontSize(fontSize);
+    const height = doc.heightOfString(text, { width, lineGap: 2 });
+    ensureSpace(height + gap);
+    doc.fillColor(color).text(text, PAGE_MARGIN + indent, doc.y, { width, lineGap: 2 });
+    doc.y += gap;
+  };
+
+  const sectionHeading = title => {
+    ensureSpace(32);
+    doc.y += 5;
+    doc.font(boldFont).fontSize(10).fillColor(sectionColor)
+      .text(title.toUpperCase(), PAGE_MARGIN, doc.y, { width: contentWidth });
+    const ruleY = doc.y + 3;
+    doc.moveTo(PAGE_MARGIN, ruleY).lineTo(PAGE_MARGIN + contentWidth, ruleY)
+      .strokeColor(COLORS.line).lineWidth(0.6).stroke();
+    doc.y = ruleY + 8;
+  };
+
   try {
-    const page = await browser.newPage();
-    await page.setContent(renderResumeHtml(resume, layout), { waitUntil: "networkidle0" });
-    const pdf = await page.pdf({ format: "A4", printBackground: true });
-    return Buffer.from(pdf);
-  } finally {
-    await browser.close();
+    if (selectedLayout === "sidebar") {
+      doc.rect(0, 0, doc.page.width, 120).fill(COLORS.navy);
+      doc.y = 29;
+      paragraph(fullName, { fontName: "Helvetica-Bold", fontSize: 24, color: COLORS.white, gap: 5 });
+      paragraph(contact, { fontSize: 8, color: "#e2e8f0", gap: 0 });
+      doc.y = Math.max(doc.y, 137);
+    } else {
+      doc.y = PAGE_MARGIN;
+      paragraph(fullName, {
+        fontName: boldFont,
+        fontSize: selectedLayout === "classic" ? 23 : 25,
+        color: selectedLayout === "classic" ? COLORS.ink : COLORS.blue,
+        gap: 4,
+      });
+      paragraph(contact, { fontSize: 8.5, color: COLORS.muted, gap: 0 });
+      const ruleY = doc.y + 6;
+      doc.moveTo(PAGE_MARGIN, ruleY).lineTo(PAGE_MARGIN + contentWidth, ruleY)
+        .strokeColor(selectedLayout === "classic" ? COLORS.ink : COLORS.blue)
+        .lineWidth(1.5).stroke();
+      doc.y = ruleY + 10;
+    }
+
+    if (resume.summary) {
+      sectionHeading("Professional Summary");
+      paragraph(resume.summary);
+    }
+
+    if (resume.skills.length) {
+      sectionHeading("Skills");
+      paragraph(resume.skills.join("  |  "));
+    }
+
+    if (resume.experience.length) {
+      sectionHeading("Experience");
+      for (const item of resume.experience) {
+        paragraph([item.title, item.period].filter(Boolean).join("  |  "), {
+          fontName: boldFont,
+          fontSize: 9.5,
+          gap: 2,
+        });
+        paragraph([item.company, item.location].filter(Boolean).join("  |  "), {
+          fontSize: 8.5,
+          color: COLORS.muted,
+          gap: 2,
+        });
+        for (const highlight of item.highlights) {
+          paragraph(`- ${highlight}`, { indent: 12, fontSize: 8.5, gap: 2 });
+        }
+        doc.y += 4;
+      }
+    }
+
+    if (resume.education.length) {
+      sectionHeading("Education");
+      for (const item of resume.education) {
+        paragraph([item.degree, item.period].filter(Boolean).join("  |  "), {
+          fontName: boldFont,
+          fontSize: 9.5,
+          gap: 2,
+        });
+        paragraph([item.institution, item.location].filter(Boolean).join("  |  "), {
+          fontSize: 8.5,
+          color: COLORS.muted,
+          gap: 2,
+        });
+        paragraph(item.details, { fontSize: 8.5, gap: 5 });
+      }
+    }
+
+    if (resume.projects.length) {
+      sectionHeading("Projects");
+      for (const item of resume.projects) {
+        paragraph(item.name, { fontName: boldFont, fontSize: 9.5, gap: 2 });
+        paragraph(item.technologies.join(", "), { fontSize: 8.5, color: COLORS.muted, gap: 2 });
+        paragraph(item.description, { fontSize: 8.5, gap: 6 });
+      }
+    }
+
+    if (!resume.summary && !resume.skills.length && !resume.experience.length && !resume.education.length && !resume.projects.length) {
+      paragraph("No resume details were generated. Add your information in the editor and download again.", { color: COLORS.muted });
+    }
+    doc.end();
+  } catch (error) {
+    reject(error);
   }
-};
+});
