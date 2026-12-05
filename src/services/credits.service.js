@@ -10,6 +10,11 @@ export const DEFAULT_FEATURE_COSTS = {
   mock_interview: { label: "AI mock interview (questions and evaluation)", credits: 20 },
 };
 const FREE_FEATURE_ACCESS = ["interview_report", "mock_interview"];
+const insufficientCreditsError = message => {
+  const error = new Error(message);
+  error.code = "INSUFFICIENT_CREDITS";
+  return error;
+};
 
 export const getFeatureCost = async (key, userId) => {
   const defaults = DEFAULT_FEATURE_COSTS[key];
@@ -22,33 +27,46 @@ export const getFeatureCost = async (key, userId) => {
   }
   const user = await userModel.findById(userId).select("featureAccess credits role").lean();
   if (!user) throw new Error("User account no longer exists.");
-  if ((user.credits || 0) <= 0) { const error = new Error("You need available credits to use AI features. Please purchase a plan."); error.code = "INSUFFICIENT_CREDITS"; throw error; }
+  if ((user.credits || 0) <= 0) {
+    throw insufficientCreditsError("You are out of credits. Choose a plan to continue.");
+  }
   const allowedFeatures = Array.isArray(user.featureAccess) ? user.featureAccess : FREE_FEATURE_ACCESS;
   if (user.role !== "admin" && !allowedFeatures.includes(key)) {
     const error = new Error("Your current plan does not include this feature. Purchase a plan that unlocks it.");
     error.code = "FEATURE_NOT_INCLUDED";
     throw error;
   }
-  return Math.max(1, setting?.credits ?? defaults.credits);
+  return setting?.credits ?? defaults.credits;
 };
 
 export const spendCredits = async ({ userId, amount, feature, description }) => {
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new Error("Credit cost must be a positive integer.");
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new Error("Credit cost must be a non-negative integer.");
   }
   const session = await mongoose.startSession();
   let result;
   try {
     await session.withTransaction(async () => {
+      if (amount === 0) {
+        const user = await userModel.findOne({
+          _id: userId,
+          isActive: true,
+          credits: { $gt: 0 },
+        }).session(session).select("credits");
+        if (!user) {
+          throw insufficientCreditsError("You are out of credits. Choose a plan to continue.");
+        }
+        result = user.credits;
+        return;
+      }
+
       const user = await userModel.findOneAndUpdate(
         { _id: userId, isActive: true, credits: { $gte: amount } },
         { $inc: { credits: -amount } },
         { new: true, session },
       ).select("credits");
       if (!user) {
-        const error = new Error("Not enough credits to use this feature.");
-        error.code = "INSUFFICIENT_CREDITS";
-        throw error;
+        throw insufficientCreditsError("You do not have enough credits for this feature. Choose a plan to continue.");
       }
       await CreditTransaction.create([{
         user: userId,
@@ -103,16 +121,18 @@ export const runWithCredits = async ({ userId, key, description }, operation) =>
     const result = await operation();
     return { result, creditsUsed: amount, balanceAfterSpend };
   } catch (error) {
-    try {
-      await refundCredits({
-        userId,
-        amount,
-        feature: key,
-        description: `Automatic refund: ${description || DEFAULT_FEATURE_COSTS[key].label}`,
-        reference: `refund:${crypto.randomUUID()}`,
-      });
-    } catch (refundError) {
-      console.error("Could not refund failed feature credits:", refundError.message);
+    if (amount > 0) {
+      try {
+        await refundCredits({
+          userId,
+          amount,
+          feature: key,
+          description: `Automatic refund: ${description || DEFAULT_FEATURE_COSTS[key].label}`,
+          reference: `refund:${crypto.randomUUID()}`,
+        });
+      } catch (refundError) {
+        console.error("Could not refund failed feature credits:", refundError.message);
+      }
     }
     throw error;
   }

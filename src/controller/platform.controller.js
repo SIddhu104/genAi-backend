@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import ExcelJS from "exceljs";
 import userModel from "../models/user.model.js";
 import Plan from "../models/plan.model.js";
-import SiteContent, { DEFAULT_RESUME_FORMAT } from "../models/siteContent.model.js";
+import SiteContent from "../models/siteContent.model.js";
+import ResumeTemplate from "../models/resumeTemplate.model.js";
 import SupportTicket from "../models/supportTicket.model.js";
 import CreditTransaction from "../models/creditTransaction.model.js";
 import FeaturePricing from "../models/featurePricing.model.js";
@@ -29,6 +30,35 @@ const publicContent = {
 };
 const validId = id => mongoose.isValidObjectId(id);
 const featureKeys = Object.keys(DEFAULT_FEATURE_COSTS);
+const RESUME_TEMPLATE_LAYOUTS = ["modern", "classic", "sidebar"];
+const MAX_RESUME_TEMPLATES = 12;
+const MAX_RESUME_TEMPLATE_IMAGE_SIZE = 1024 * 1024;
+
+const resumeTemplateResponse = template => {
+  const image = Buffer.isBuffer(template.previewImage)
+    ? template.previewImage
+    : Buffer.from(template.previewImage?.buffer || template.previewImage || []);
+  return {
+    _id: String(template._id),
+    name: template.name,
+    layout: template.layout,
+    previewImage: `data:${template.imageMimeType};base64,${image.toString("base64")}`,
+    createdAt: template.createdAt,
+  };
+};
+
+const isValidResumeTemplateImage = (buffer, mimeType) => {
+  if (mimeType === "image/png") {
+    return buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  }
+  if (mimeType === "image/jpeg") {
+    return buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
+  }
+  return mimeType === "image/webp"
+    && buffer.length >= 12
+    && buffer.toString("ascii", 0, 4) === "RIFF"
+    && buffer.toString("ascii", 8, 12) === "WEBP";
+};
 
 export const getPublicContent = async (req, res) => {
   const { key } = req.params;
@@ -68,28 +98,65 @@ export const updateAdminContent = async (req, res) => {
   return res.status(200).json({ success: true, content });
 };
 
-export const getResumeFormat = async (req, res) => {
-  const saved = await SiteContent.findOne({ key: "resume-format" }).select("title").lean();
-  return res.status(200).json({ success: true, format: saved || DEFAULT_RESUME_FORMAT });
+export const getResumeTemplates = async (req, res) => {
+  const templates = await ResumeTemplate.find()
+    .sort({ createdAt: -1 })
+    .limit(MAX_RESUME_TEMPLATES)
+    .lean();
+  return res.status(200).json({ success: true, templates: templates.map(resumeTemplateResponse) });
 };
 
-export const getAdminResumeFormat = async (req, res) => {
-  const saved = await SiteContent.findOne({ key: "resume-format" }).select("title body updatedAt").lean();
-  return res.status(200).json({ success: true, format: saved || DEFAULT_RESUME_FORMAT });
+export const getAdminResumeTemplates = async (req, res) => {
+  const templates = await ResumeTemplate.find()
+    .sort({ createdAt: -1 })
+    .limit(MAX_RESUME_TEMPLATES)
+    .lean();
+  return res.status(200).json({ success: true, templates: templates.map(resumeTemplateResponse) });
 };
 
-export const updateAdminResumeFormat = async (req, res) => {
-  const title = String(req.body?.title || "").trim();
-  const body = String(req.body?.body || "").trim();
-  if (!title || title.length > 120 || !body || body.length > 5000) {
-    return res.status(400).json({ message: "Provide a format name and instructions up to 5,000 characters." });
+export const createAdminResumeTemplate = async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const layout = String(req.body?.layout || "");
+  const image = req.file;
+
+  if (!name || name.length > 100) {
+    return res.status(400).json({ success: false, message: "Template name must be between 1 and 100 characters." });
   }
-  const format = await SiteContent.findOneAndUpdate(
-    { key: "resume-format" },
-    { $set: { title, body, updatedBy: req.user.id } },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-  ).select("title body updatedAt");
-  return res.status(200).json({ success: true, format });
+  if (!RESUME_TEMPLATE_LAYOUTS.includes(layout)) {
+    return res.status(400).json({ success: false, message: "Choose a supported resume layout." });
+  }
+  if (!image) {
+    return res.status(400).json({ success: false, message: "Upload a PNG, JPEG, or WebP template preview image." });
+  }
+  if (image.size > MAX_RESUME_TEMPLATE_IMAGE_SIZE) {
+    return res.status(413).json({ success: false, message: "Template preview images must be 1 MB or smaller." });
+  }
+  if (!isValidResumeTemplateImage(image.buffer, image.mimetype)) {
+    return res.status(400).json({ success: false, message: "The uploaded file must be a valid PNG, JPEG, or WebP image." });
+  }
+  if (await ResumeTemplate.countDocuments() >= MAX_RESUME_TEMPLATES) {
+    return res.status(409).json({ success: false, message: `You can add up to ${MAX_RESUME_TEMPLATES} resume templates. Delete one before adding another.` });
+  }
+
+  const template = await ResumeTemplate.create({
+    name,
+    layout,
+    previewImage: image.buffer,
+    imageMimeType: image.mimetype,
+    createdBy: req.user.id,
+  });
+  return res.status(201).json({ success: true, template: resumeTemplateResponse(template) });
+};
+
+export const deleteAdminResumeTemplate = async (req, res) => {
+  if (!validId(req.params.templateId)) {
+    return res.status(400).json({ success: false, message: "Invalid resume template ID." });
+  }
+  const template = await ResumeTemplate.findByIdAndDelete(req.params.templateId);
+  if (!template) {
+    return res.status(404).json({ success: false, message: "Resume template not found." });
+  }
+  return res.status(200).json({ success: true, message: "Resume template deleted." });
 };
 
 export const getAdminUsers = async (req, res) => {

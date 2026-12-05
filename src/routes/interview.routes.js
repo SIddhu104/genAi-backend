@@ -9,6 +9,7 @@ interviewRouter.get("/reports",authUser,interviewController.getAllInterviewRepor
 interviewRouter.delete("/report/:interviewId",authUser,interviewController.deleteInterviewReportController);
 interviewRouter.post("/resume/pdf/:interviewReportId",authUser,interviewController.generateResumePdfController);
 interviewRouter.post("/resume-builder",authUser,upload.single("resume"),interviewController.generateResumeBuilderController);
+interviewRouter.post("/resume-builder/pdf",authUser,interviewController.downloadResumeBuilderPdfController);
 interviewRouter.post("/mock",authUser,interviewController.createMockInterviewController);
 interviewRouter.post("/mock/:mockId/submit",authUser,interviewController.submitMockInterviewController);
 interviewRouter.get("/mock/:mockId",authUser,interviewController.getMockInterviewController);

@@ -235,49 +235,52 @@ export const generateResumeHtml = async ({
 const resumeDraftJsonSchema = {
   type: "object",
   properties: {
-    fullName: { type: "string" },
-    email: { type: "string" },
-    phone: { type: "string" },
-    location: { type: "string" },
-    linkedin: { type: "string" },
-    summary: { type: "string" },
-    skills: { type: "array", items: { type: "string" } },
+    fullName: { type: "string", maxLength: 160 },
+    email: { type: "string", maxLength: 254 },
+    phone: { type: "string", maxLength: 60 },
+    location: { type: "string", maxLength: 160 },
+    linkedin: { type: "string", maxLength: 500 },
+    summary: { type: "string", maxLength: 5000 },
+    skills: { type: "array", maxItems: 50, items: { type: "string", maxLength: 180 } },
     experience: {
       type: "array",
+      maxItems: 40,
       items: {
         type: "object",
         properties: {
-          title: { type: "string" },
-          company: { type: "string" },
-          location: { type: "string" },
-          period: { type: "string" },
-          highlights: { type: "array", items: { type: "string" } },
+          title: { type: "string", maxLength: 160 },
+          company: { type: "string", maxLength: 160 },
+          location: { type: "string", maxLength: 160 },
+          period: { type: "string", maxLength: 120 },
+          highlights: { type: "array", maxItems: 20, items: { type: "string", maxLength: 1500 } },
         },
         required: ["title", "company", "location", "period", "highlights"],
       },
     },
     education: {
       type: "array",
+      maxItems: 30,
       items: {
         type: "object",
         properties: {
-          degree: { type: "string" },
-          institution: { type: "string" },
-          location: { type: "string" },
-          period: { type: "string" },
-          details: { type: "string" },
+          degree: { type: "string", maxLength: 160 },
+          institution: { type: "string", maxLength: 200 },
+          location: { type: "string", maxLength: 160 },
+          period: { type: "string", maxLength: 120 },
+          details: { type: "string", maxLength: 3000 },
         },
         required: ["degree", "institution", "location", "period", "details"],
       },
     },
     projects: {
       type: "array",
+      maxItems: 30,
       items: {
         type: "object",
         properties: {
-          name: { type: "string" },
-          technologies: { type: "array", items: { type: "string" } },
-          description: { type: "string" },
+          name: { type: "string", maxLength: 200 },
+          technologies: { type: "array", maxItems: 30, items: { type: "string", maxLength: 120 } },
+          description: { type: "string", maxLength: 3000 },
         },
         required: ["name", "technologies", "description"],
       },
@@ -286,23 +289,19 @@ const resumeDraftJsonSchema = {
   required: ["fullName", "email", "phone", "location", "linkedin", "summary", "skills", "experience", "education", "projects"],
 };
 
-const resumeDraftSchema = z.fromJSONSchema(resumeDraftJsonSchema);
+export const resumeDraftSchema = z.fromJSONSchema(resumeDraftJsonSchema);
 
-export const generateResumeDraft = async ({ resumeText, jobTitle, jobDescription, formatTitle, formatInstructions }) => {
+export const generateResumeDraft = async ({ resumeText, jobTitle, jobDescription }) => {
   const prompt = `Create a truthful, ATS-friendly resume draft using only the candidate information below.
 
 The candidate wants to target this role: ${jobTitle || "Use the role most supported by the resume"}
 Job description for tailoring (optional):
 ${jobDescription || "Not provided"}
 
-Administrator-selected resume format: ${formatTitle}
-Formatting instructions:
-${formatInstructions}
-
 Source resume:
 ${resumeText.slice(0, 18000)}
 
-Return JSON only, matching the response schema. Do not invent personal details, employers, dates, degrees, achievements, links, or skills. Use empty strings or empty arrays when information is missing. Keep summary concise and experience highlights specific to source facts. Use reverse chronological order when dates are available.`;
+Return only editable resume content as JSON matching the response schema. The selected visual template is applied separately. Do not invent personal details, employers, dates, degrees, achievements, links, or skills. Use empty strings or empty arrays when information is missing. Keep summary concise and experience highlights specific to source facts. Use reverse chronological order when dates are available.`;
 
   const response = await ai.models.generateContent({
     model: process.env.GEMINI_MODEL || "gemini-2.5-flash",

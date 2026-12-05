@@ -1,10 +1,16 @@
-import { generateInterviewReport, generateResumeDraft, generateResumeHtml } from "../services/ai.service.js";
+import {
+  generateInterviewReport,
+  generateResumeDraft,
+  generateResumeHtml,
+  resumeDraftSchema,
+} from "../services/ai.service.js";
 import interviewReportModel from "../models/interviewReport.model.js";
 import MockInterview from "../models/mockInterview.model.js";
+import ResumeTemplate from "../models/resumeTemplate.model.js";
 import userModel from "../models/user.model.js";
 import { createMockQuestions, evaluateMockAnswers } from "../services/mockInterview.service.js";
 import { runWithCredits } from "../services/credits.service.js";
-import SiteContent, { DEFAULT_RESUME_FORMAT } from "../models/siteContent.model.js";
+import { createResumePdf } from "../services/resumePdf.service.js";
 import mongoose from "mongoose";
 
 /**
@@ -52,7 +58,7 @@ const generateInterviewReportController = async (req, res) => {
   } catch (error) {
     console.error(error);
     if (error.code === "INSUFFICIENT_CREDITS") {
-      return res.status(402).json({ success: false, message: error.message });
+      return res.status(402).json({ success: false, code: error.code, message: error.message });
     }
     if (error.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: error.message });
@@ -172,7 +178,7 @@ const generateResumePdfController = async (req, res) => {
   } catch (err) {
     console.error(err);
     if (err.code === "INSUFFICIENT_CREDITS") {
-      return res.status(402).json({ success: false, message: err.message });
+      return res.status(402).json({ success: false, code: err.code, message: err.message });
     }
     if (err.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: err.message });
@@ -191,8 +197,16 @@ const generateResumeBuilderController = async (req, res) => {
   try {
     const jobTitle = String(req.body?.jobTitle || "").trim();
     const jobDescription = String(req.body?.jobDescription || "").trim();
+    const templateId = String(req.body?.templateId || "");
     if (jobTitle.length > 120 || jobDescription.length > 5000) {
       return res.status(400).json({ success: false, message: "The target role must be under 120 characters and the job description under 5,000 characters." });
+    }
+    if (!mongoose.isValidObjectId(templateId)) {
+      return res.status(400).json({ success: false, message: "Select a resume template before generating your draft." });
+    }
+    const template = await ResumeTemplate.findById(templateId).select("name layout");
+    if (!template) {
+      return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
     }
 
     let resumeText = "";
@@ -216,8 +230,6 @@ const generateResumeBuilderController = async (req, res) => {
       return res.status(400).json({ success: false, message: "Upload a PDF resume or save one in your profile before generating a draft." });
     }
 
-    const savedFormat = await SiteContent.findOne({ key: "resume-format" }).select("title body").lean();
-    const format = savedFormat || DEFAULT_RESUME_FORMAT;
     const { result: resume, creditsUsed, balanceAfterSpend } = await runWithCredits({
       userId: req.user.id,
       key: "resume_creation",
@@ -226,27 +238,55 @@ const generateResumeBuilderController = async (req, res) => {
       resumeText,
       jobTitle,
       jobDescription,
-      formatTitle: format.title,
-      formatInstructions: format.body,
     }));
 
     return res.status(200).json({
       success: true,
       message: "Resume draft generated. Review and edit it before exporting.",
       resume,
-      formatTitle: format.title,
+      template: { _id: String(template._id), name: template.name, layout: template.layout },
       creditsUsed,
       creditsRemaining: balanceAfterSpend,
     });
   } catch (error) {
     console.error("Resume builder generation failed:", error);
     if (error.code === "INSUFFICIENT_CREDITS") {
-      return res.status(402).json({ success: false, message: error.message });
+      return res.status(402).json({ success: false, code: error.code, message: error.message });
     }
     if (error.code === "FEATURE_DISABLED" || error.code === "FEATURE_NOT_INCLUDED") {
       return res.status(403).json({ success: false, message: error.message });
     }
     return res.status(502).json({ success: false, message: "Could not generate a resume draft. Please try again." });
+  }
+};
+
+const downloadResumeBuilderPdfController = async (req, res) => {
+  const templateId = String(req.body?.templateId || "");
+  if (!mongoose.isValidObjectId(templateId)) {
+    return res.status(400).json({ success: false, message: "Select a valid resume template." });
+  }
+  const parsedResume = resumeDraftSchema.safeParse(req.body?.resume);
+  if (!parsedResume.success) {
+    return res.status(400).json({ success: false, message: "The edited resume contains invalid or oversized fields." });
+  }
+  const template = await ResumeTemplate.findById(templateId).select("layout");
+  if (!template) {
+    return res.status(404).json({ success: false, message: "The selected resume template is no longer available." });
+  }
+
+  try {
+    const pdf = await createResumePdf(parsedResume.data, template.layout);
+    const fileName = (parsedResume.data.fullName || "resume")
+      .trim()
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 80) || "resume";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}.pdf"`);
+    return res.status(200).send(pdf);
+  } catch (error) {
+    console.error("Resume PDF export failed:", error.message);
+    return res.status(500).json({ success: false, message: "Could not create the resume PDF. Please try again." });
   }
 };
 
@@ -303,7 +343,7 @@ const createMockInterviewController = async (req, res) => {
   } catch (error) {
     console.error("Mock interview creation failed:", error);
     if (error.code === "INSUFFICIENT_CREDITS") {
-      return res.status(402).json({ success: false, message: error.message });
+      return res.status(402).json({ success: false, code: error.code, message: error.message });
     }
     if (error.code === "FEATURE_DISABLED") {
       return res.status(403).json({ success: false, message: error.message });
@@ -457,6 +497,7 @@ export default {
   deleteInterviewReportController,
   generateResumePdfController,
   generateResumeBuilderController,
+  downloadResumeBuilderPdfController,
   createMockInterviewController,
   submitMockInterviewController,
   getMockInterviewController,

@@ -11,9 +11,10 @@ import {
   deleteAnnouncement,
   getAdminContent,
   updateAdminContent,
-  getResumeFormat,
-  getAdminResumeFormat,
-  updateAdminResumeFormat,
+  getResumeTemplates,
+  getAdminResumeTemplates,
+  createAdminResumeTemplate,
+  deleteAdminResumeTemplate,
   getAdminUsers,
   createAdminUser,
   updateAdminUser,
@@ -37,6 +38,7 @@ import {
   grantUserCredits,
 } from "../controller/platform.controller.js";
 import { createCheckoutSession, getPaymentHistory } from "../controller/billing.controller.js";
+import { upload } from "../middlewares/file.middlerware.js";
 
 const publicRouter = Router();
 publicRouter.use(authUser);
@@ -45,7 +47,7 @@ publicRouter.get("/announcements", listAnnouncements);
 publicRouter.post("/contact", submitContactMessage);
 publicRouter.get("/plans", listPlans);
 publicRouter.get("/features", listFeaturePricing);
-publicRouter.get("/resume-format", getResumeFormat);
+publicRouter.get("/resume-templates", getResumeTemplates);
 publicRouter.get("/credits", getCreditHistory);
 publicRouter.post("/checkout", createCheckoutSession);
 publicRouter.get("/payments", getPaymentHistory);
@@ -74,8 +76,9 @@ adminRouter.patch("/announcements/:announcementId", updateAnnouncement);
 adminRouter.delete("/announcements/:announcementId", deleteAnnouncement);
 adminRouter.get("/content", getAdminContent);
 adminRouter.put("/content/:key", updateAdminContent);
-adminRouter.get("/resume-format", getAdminResumeFormat);
-adminRouter.put("/resume-format", updateAdminResumeFormat);
+adminRouter.get("/resume-templates", getAdminResumeTemplates);
+adminRouter.post("/resume-templates", upload.single("image"), createAdminResumeTemplate);
+adminRouter.delete("/resume-templates/:templateId", deleteAdminResumeTemplate);
 adminRouter.get("/support", listSupportTickets);
 adminRouter.get("/support/:ticketId", getSupportTicket);
 adminRouter.patch("/support/:ticketId", updateSupportTicket);
