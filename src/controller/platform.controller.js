@@ -98,7 +98,6 @@ export const createAdminUser = async (req, res) => {
     email,
     password: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12),
     isEmailVerified: false,
-    role: "user",
     emailVerificationToken: crypto.createHash("sha256").update(rawToken).digest("hex"),
     emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
     emailVerificationLastSentAt: new Date(),
