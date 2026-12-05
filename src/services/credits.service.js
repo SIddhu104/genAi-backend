@@ -24,8 +24,9 @@ export const getFeatureCost = async (key, userId) => {
     error.code = "FEATURE_DISABLED";
     throw error;
   }
-  const user = await userModel.findById(userId).select("credits").lean();
+  const user = await userModel.findById(userId).select("credits role").lean();
   if (!user) throw new Error("User account no longer exists.");
+  if (user.role === "admin") return 0;
   if ((user.credits || 0) <= 0) {
     throw insufficientCreditsError("You are out of credits. Choose a plan to continue.");
   }
@@ -44,9 +45,8 @@ export const spendCredits = async ({ userId, amount, feature, description }) => 
         const user = await userModel.findOne({
           _id: userId,
           isActive: true,
-          credits: { $gt: 0 },
-        }).session(session).select("credits");
-        if (!user) {
+        }).session(session).select("credits role");
+        if (!user || (user.role !== "admin" && user.credits <= 0)) {
           throw insufficientCreditsError("You are out of credits. Choose a plan to continue.");
         }
         result = user.credits;
