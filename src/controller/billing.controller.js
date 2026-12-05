@@ -99,7 +99,7 @@ export const stripeWebhook = async (req, res) => {
           $inc: { credits },
           $addToSet: {
             featureAccess: {
-              $each: [...new Set(["interview_report", "mock_interview", "mock_evaluation", ...features])],
+              $each: [...new Set(["interview_report", "mock_interview", ...features])],
             },
           },
         },

@@ -10,7 +10,7 @@ const userSchema = new mongoose.Schema({
   featureAccess: {
     type: [String],
     enum: ["interview_report", "resume_creation", "mock_interview", "mock_evaluation"],
-    default: ["interview_report", "mock_interview", "mock_evaluation"],
+    default: ["interview_report", "mock_interview"],
   },
   isActive: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },

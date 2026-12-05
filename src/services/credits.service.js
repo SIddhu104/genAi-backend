@@ -7,10 +7,9 @@ import crypto from "node:crypto";
 export const DEFAULT_FEATURE_COSTS = {
   interview_report: { label: "Interview preparation report", credits: 5 },
   resume_creation: { label: "AI resume creation", credits: 5 },
-  mock_interview: { label: "60-question mock interview", credits: 20 },
-  mock_evaluation: { label: "Mock interview evaluation", credits: 10 },
+  mock_interview: { label: "AI mock interview (questions and evaluation)", credits: 20 },
 };
-const FREE_FEATURE_ACCESS = ["interview_report", "mock_interview", "mock_evaluation"];
+const FREE_FEATURE_ACCESS = ["interview_report", "mock_interview"];
 
 export const getFeatureCost = async (key, userId) => {
   const defaults = DEFAULT_FEATURE_COSTS[key];

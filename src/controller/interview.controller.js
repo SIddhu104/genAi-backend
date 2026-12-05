@@ -67,6 +67,23 @@ const generateInterviewReportController = async (req, res) => {
   }
 };
 
+const deleteInterviewReportController = async (req, res) => {
+  const { interviewId } = req.params;
+  if (!mongoose.isValidObjectId(interviewId)) {
+    return res.status(400).json({ success: false, message: "Invalid interview report ID." });
+  }
+
+  const interviewReport = await interviewReportModel.findOneAndDelete({
+    _id: interviewId,
+    user: req.user.id,
+  });
+  if (!interviewReport) {
+    return res.status(404).json({ success: false, message: "Interview report not found." });
+  }
+
+  return res.status(200).json({ success: true, message: "Interview report deleted successfully." });
+};
+
 /**
  * @description Controller to get interview report by interviewId
  */
@@ -337,74 +354,57 @@ const submitMockInterviewController = async (req, res) => {
       questionId: question.questionId,
       answer: answerByQuestionId.get(question.questionId) || "",
     }));
-    const { result: completedInterview, creditsUsed, balanceAfterSpend } = await runWithCredits({
-      userId: req.user.id,
-      key: "mock_evaluation",
-    }, async () => {
-      const evaluation = await evaluateMockAnswers({
-        jobRole: mockInterview.jobRole,
-        difficulty: mockInterview.difficulty,
-        questions: mockInterview.questions,
-        answers: submittedAnswers,
-      });
-      const evaluationByQuestionId = new Map(
-        evaluation.evaluations.map(item => [String(item.questionId), item])
-      );
-      if (mockInterview.questions.some(question => !evaluationByQuestionId.has(question.questionId))) {
-        const error = new Error("The interview evaluation was incomplete.");
-        error.code = "AI_EVALUATION_INCOMPLETE";
-        throw error;
-      }
-
-      mockInterview.answers = mockInterview.questions.map(question => {
-        const item = evaluationByQuestionId.get(question.questionId);
-        return {
-          questionId: question.questionId,
-          category: question.category,
-          questionType: question.questionType,
-          question: question.question,
-          answer: answerByQuestionId.get(question.questionId) || "",
-          score: Number.isFinite(Number(item.score))
-            ? Math.max(0, Math.min(100, Number(item.score)))
-            : 0,
-          feedback: String(item.feedback || ""),
-          idealAnswer: String(item.idealAnswer || ""),
-        };
-      });
-      mockInterview.totalScore = Math.round(
-        mockInterview.answers.reduce((sum, answer) => sum + answer.score, 0) / mockInterview.answers.length,
-      );
-      mockInterview.strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths.map(String) : [];
-      mockInterview.weaknesses = Array.isArray(evaluation.weaknesses) ? evaluation.weaknesses.map(String) : [];
-      mockInterview.improvementRoadmap = Array.isArray(evaluation.improvementRoadmap)
-        ? evaluation.improvementRoadmap.map((day, index) => ({
-            day: Number(day.day) || index + 1,
-            focus: String(day.focus || ""),
-            tasks: Array.isArray(day.tasks) ? day.tasks.map(String) : [],
-          }))
-        : [];
-      mockInterview.status = "completed";
-      await mockInterview.save();
-      return mockInterview;
+    const evaluation = await evaluateMockAnswers({
+      jobRole: mockInterview.jobRole,
+      difficulty: mockInterview.difficulty,
+      questions: mockInterview.questions,
+      answers: submittedAnswers,
     });
+    const evaluationByQuestionId = new Map(
+      evaluation.evaluations.map(item => [String(item.questionId), item])
+    );
+    if (mockInterview.questions.some(question => !evaluationByQuestionId.has(question.questionId))) {
+      const error = new Error("The interview evaluation was incomplete.");
+      error.code = "AI_EVALUATION_INCOMPLETE";
+      throw error;
+    }
+
+    mockInterview.answers = mockInterview.questions.map(question => {
+      const item = evaluationByQuestionId.get(question.questionId);
+      return {
+        questionId: question.questionId,
+        category: question.category,
+        questionType: question.questionType,
+        question: question.question,
+        answer: answerByQuestionId.get(question.questionId) || "",
+        score: Number.isFinite(Number(item.score))
+          ? Math.max(0, Math.min(100, Number(item.score)))
+          : 0,
+        feedback: String(item.feedback || ""),
+        idealAnswer: String(item.idealAnswer || ""),
+      };
+    });
+    mockInterview.totalScore = Math.round(
+      mockInterview.answers.reduce((sum, answer) => sum + answer.score, 0) / mockInterview.answers.length,
+    );
+    mockInterview.strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths.map(String) : [];
+    mockInterview.weaknesses = Array.isArray(evaluation.weaknesses) ? evaluation.weaknesses.map(String) : [];
+    mockInterview.improvementRoadmap = Array.isArray(evaluation.improvementRoadmap)
+      ? evaluation.improvementRoadmap.map((day, index) => ({
+          day: Number(day.day) || index + 1,
+          focus: String(day.focus || ""),
+          tasks: Array.isArray(day.tasks) ? day.tasks.map(String) : [],
+        }))
+      : [];
+    mockInterview.status = "completed";
+    await mockInterview.save();
 
     return res.status(200).json({
       success: true,
-      mockInterview: completedInterview,
-      creditsUsed,
-      creditsRemaining: balanceAfterSpend,
+      mockInterview,
     });
   } catch (error) {
     console.error("Mock interview submission failed:", error);
-    if (error.code === "INSUFFICIENT_CREDITS") {
-      return res.status(402).json({ success: false, message: error.message });
-    }
-    if (error.code === "FEATURE_DISABLED") {
-      return res.status(403).json({ success: false, message: error.message });
-    }
-    if (error.code === "FEATURE_NOT_INCLUDED") {
-      return res.status(403).json({ success: false, message: error.message });
-    }
     if (error.code === "AI_EVALUATION_INCOMPLETE") {
       return res.status(502).json({ success: false, message: "The interview evaluation was incomplete. Please retry." });
     }
@@ -433,14 +433,33 @@ const getMockInterviewsController = async (req, res) => {
   return res.status(200).json({ success: true, mockInterviews });
 };
 
+const deleteMockInterviewController = async (req, res) => {
+  const { mockId } = req.params;
+  if (!mongoose.isValidObjectId(mockId)) {
+    return res.status(400).json({ success: false, message: "Invalid mock interview ID." });
+  }
+
+  const mockInterview = await MockInterview.findOneAndDelete({
+    _id: mockId,
+    user: req.user.id,
+  });
+  if (!mockInterview) {
+    return res.status(404).json({ success: false, message: "Mock interview not found." });
+  }
+
+  return res.status(200).json({ success: true, message: "Mock interview deleted successfully." });
+};
+
 export default {
   generateInterviewReportController,
   getInterviewReportByIdController,
   getAllInterviewReportsController,
+  deleteInterviewReportController,
   generateResumePdfController,
   generateResumeBuilderController,
   createMockInterviewController,
   submitMockInterviewController,
   getMockInterviewController,
-  getMockInterviewsController
+  getMockInterviewsController,
+  deleteMockInterviewController
 };

@@ -7,7 +7,7 @@ const planSchema = new mongoose.Schema({
   features: {
     type: [String],
     enum: ["interview_report", "resume_creation", "mock_interview", "mock_evaluation"],
-    default: ["interview_report", "resume_creation", "mock_interview", "mock_evaluation"],
+    default: ["interview_report", "resume_creation", "mock_interview"],
   },
   priceMinor: { type: Number, required: true, min: 50 },
   currency: { type: String, enum: ["inr", "usd", "eur", "gbp"], default: "inr" },
